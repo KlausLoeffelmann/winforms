@@ -205,12 +205,20 @@ Namespace Microsoft.VisualBasic.ApplicationServices
         End Property
 
         ''' <summary>
-        '''  Gets or sets the <see cref="FormRevealMode"/> for the Application.
+        '''  Gets or sets the default <see cref="System.Windows.Forms.FormRevealMode"/> for the application.
         ''' </summary>
         ''' <value>
-        '''  The <see cref="FormRevealMode"/> that newly created top-level forms use by
-        '''  default.
+        '''  The <see cref="System.Windows.Forms.FormRevealMode"/> that newly created top-level forms use by
+        '''  default. The default is <see cref="System.Windows.Forms.FormRevealMode.Classic"/>.
         ''' </value>
+        ''' <remarks>
+        '''  <para>
+        '''   The value is applied by calling <see cref="Application.SetDefaultFormRevealMode(System.Windows.Forms.FormRevealMode)"/>
+        '''   during application startup, after the <see cref="ApplyApplicationDefaults"/> event has been raised.
+        '''   To change the value, set <see cref="ApplyApplicationDefaultsEventArgs.FormRevealMode"/> in a handler
+        '''   for that event.
+        '''  </para>
+        ''' </remarks>
         <EditorBrowsable(EditorBrowsableState.Never)>
         Protected Property FormRevealMode As FormRevealMode
             Get
@@ -222,11 +230,21 @@ Namespace Microsoft.VisualBasic.ApplicationServices
         End Property
 
         ''' <summary>
-        '''  Gets or sets the <see cref="VisualStylesMode"/> (renderer version) for the application.
+        '''  Gets or sets the default <see cref="System.Windows.Forms.VisualStylesMode"/> (renderer version)
+        '''  for the application.
         ''' </summary>
         ''' <value>
-        '''  The <see cref="VisualStylesMode"/> that the application uses to render its controls.
+        '''  The <see cref="System.Windows.Forms.VisualStylesMode"/> that the application uses to render its controls.
+        '''  The default is <see cref="System.Windows.Forms.VisualStylesMode.Classic"/>.
         ''' </value>
+        ''' <remarks>
+        '''  <para>
+        '''   The value is applied by calling <see cref="Application.SetDefaultVisualStylesMode(System.Windows.Forms.VisualStylesMode)"/>
+        '''   during application startup, after the <see cref="ApplyApplicationDefaults"/> event has been raised.
+        '''   To change the value, set <see cref="ApplyApplicationDefaultsEventArgs.VisualStylesMode"/> in a handler
+        '''   for that event.
+        '''  </para>
+        ''' </remarks>
         <EditorBrowsable(EditorBrowsableState.Never)>
         Protected Property VisualStylesMode As VisualStylesMode
             Get
