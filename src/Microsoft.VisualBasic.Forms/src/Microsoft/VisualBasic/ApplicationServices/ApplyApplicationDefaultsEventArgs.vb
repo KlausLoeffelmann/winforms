@@ -38,14 +38,35 @@ Namespace Microsoft.VisualBasic.ApplicationServices
 
         ''' <summary>
         '''  Setting this property inside the event handler determines the default
-        '''  <see cref="FormRevealMode"/> for newly created top-level forms.
+        '''  <see cref="System.Windows.Forms.FormRevealMode"/> for newly created top-level forms.
         ''' </summary>
+        ''' <value>
+        '''  The <see cref="System.Windows.Forms.FormRevealMode"/> that is passed to
+        '''  <see cref="Application.SetDefaultFormRevealMode(System.Windows.Forms.FormRevealMode)"/>
+        '''  after the event handler returns.
+        ''' </value>
+        ''' <remarks>
+        '''  When the <see cref="WindowsFormsApplicationBase.ApplyApplicationDefaults"/> event is raised,
+        '''  this property contains the current value of <see cref="WindowsFormsApplicationBase.FormRevealMode"/>,
+        '''  which is <see cref="System.Windows.Forms.FormRevealMode.Classic"/> unless set otherwise.
+        ''' </remarks>
         Public Property FormRevealMode As FormRevealMode
 
         ''' <summary>
         '''  Setting this property inside the event handler determines the
         '''  <see cref="Application.DefaultVisualStylesMode"/> for the application.
         ''' </summary>
+        ''' <value>
+        '''  The <see cref="System.Windows.Forms.VisualStylesMode"/> that is passed to
+        '''  <see cref="Application.SetDefaultVisualStylesMode(System.Windows.Forms.VisualStylesMode)"/>
+        '''  after the event handler returns.
+        ''' </value>
+        ''' <remarks>
+        '''  When the <see cref="WindowsFormsApplicationBase.ApplyApplicationDefaults"/> event is raised,
+        '''  this property contains the current value of <see cref="WindowsFormsApplicationBase.VisualStylesMode"/>,
+        '''  which is <see cref="System.Windows.Forms.VisualStylesMode.Classic"/> unless set otherwise.
+        '''  <see cref="System.Windows.Forms.VisualStylesMode.Inherit"/> is not a valid application default.
+        ''' </remarks>
         Public Property VisualStylesMode As VisualStylesMode
 
         ''' <summary>
