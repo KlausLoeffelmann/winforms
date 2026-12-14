@@ -1282,6 +1282,53 @@ public class WinFormsApplicationHostingTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void Dispose_ReentrantDisposal_WaitsForUiCleanupBeforeHostShutdown(bool reenterThroughHost)
+    {
+        RunOnSta(() =>
+        {
+            using Form form = new();
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder()
+                .UseStartupForm(form)
+                .UseHost(new HostBuilder())
+                .Build();
+            IHost host = application.Host!;
+            var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+            bool uiCleanupFinished = false;
+            bool hostStoppedAfterUiCleanup = false;
+            bool completionSignaledInsideCallback = false;
+            using CancellationTokenRegistration registration = lifetime.ApplicationStopped.Register(() =>
+                hostStoppedAfterUiCleanup = uiCleanupFinished);
+
+            Task stop = host.StopAsync(CancellationToken.None);
+            form.Disposed += (_, _) =>
+            {
+                if (reenterThroughHost)
+                {
+                    host.Dispose();
+                }
+                else
+                {
+                    application.Dispose();
+                }
+
+                completionSignaledInsideCallback = application.UiCompletion.IsCompleted || stop.IsCompleted;
+                Assert.Throws<ObjectDisposedException>(() => application.Run(TestContext.Current.CancellationToken));
+                uiCleanupFinished = true;
+            };
+
+            application.Dispose();
+            stop.GetAwaiter().GetResult();
+
+            form.IsDisposed.Should().BeTrue();
+            completionSignaledInsideCallback.Should().BeFalse();
+            lifetime.ApplicationStopped.IsCancellationRequested.Should().BeTrue();
+            hostStoppedAfterUiCleanup.Should().BeTrue();
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void Run_RealHostFailure_PreservesFailureAndDisposesOwnedResources(bool startupFailure)
     {
         RunOnSta(() =>
@@ -1363,6 +1410,90 @@ public class WinFormsApplicationHostingTests
 
             activated.Should().Be(0);
             stopped.Should().Be(1);
+        });
+    }
+
+    [Fact]
+    public void Run_HostStopDuringStartup_PreservesUnrelatedCancellationAfterCleanup()
+    {
+        RunOnSta(() =>
+        {
+            OperationCanceledException expected = new(new CancellationToken(canceled: true));
+            Task? hostStop = null;
+            using Form form = new();
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder()
+                .UseStartupForm(form)
+                .UseHost(new HostBuilder().ConfigureServices(services =>
+                    services.AddSingleton<IHostedService>(provider => new StartupStoppingService(
+                        provider.GetRequiredService<IHost>(), stop => hostStop = stop, expected))))
+                .Build();
+            var lifetime = application.Host!.Services.GetRequiredService<IHostApplicationLifetime>();
+            int started = 0;
+            int stopped = 0;
+            application.Lifetime.ApplicationStarted += (_, _) => started++;
+            application.Lifetime.ApplicationStopped += (_, _) => stopped++;
+
+            Assert.Throws<OperationCanceledException>(() => application.Run(TestContext.Current.CancellationToken))
+                .Should().BeSameAs(expected);
+            hostStop!.GetAwaiter().GetResult();
+
+            started.Should().Be(0);
+            form.IsDisposed.Should().BeTrue();
+            lifetime.ApplicationStopped.IsCancellationRequested.Should().BeTrue();
+            stopped.Should().Be(1);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Run_HostLifetimeStartup_DistinguishesShutdownFromTimeout(bool timeout)
+    {
+        RunOnSta(() =>
+        {
+            OperationCanceledException? startupTimeout = null;
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder()
+                .UseApplicationContext(() => throw new InvalidOperationException("Startup must skip UI."))
+                .UseHost(new HostBuilder().ConfigureServices(services =>
+                {
+                    if (timeout)
+                    {
+                        services.Configure<HostOptions>(options => options.StartupTimeout = TimeSpan.FromSeconds(1));
+                    }
+
+                    services.AddSingleton<IHostLifetime>(provider => new CallbackHostLifetime(async token =>
+                    {
+                        if (!timeout)
+                        {
+                            provider.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+                        }
+
+                        try
+                        {
+                            await Task.Delay(Timeout.Infinite, token);
+                        }
+                        catch (OperationCanceledException exception) when (timeout)
+                        {
+                            startupTimeout = exception;
+                            _ = provider.GetRequiredService<IHost>().StopAsync(CancellationToken.None);
+                            throw;
+                        }
+                    }));
+                }))
+                .Build();
+            var lifetime = application.Host!.Services.GetRequiredService<IHostApplicationLifetime>();
+
+            if (timeout)
+            {
+                Assert.ThrowsAny<OperationCanceledException>(() => application.Run(TestContext.Current.CancellationToken))
+                    .Should().BeSameAs(startupTimeout);
+            }
+            else
+            {
+                application.Run(TestContext.Current.CancellationToken);
+            }
+
+            lifetime.ApplicationStopped.IsCancellationRequested.Should().BeTrue();
         });
     }
 
@@ -1496,16 +1627,34 @@ public class WinFormsApplicationHostingTests
     /// <summary>
     ///  Requests host shutdown during startup and cooperatively waits for startup cancellation.
     /// </summary>
-    private sealed class StartupStoppingService(IHost host, Action<Task> observeStop) : IHostedService
+    private sealed class StartupStoppingService(
+        IHost host, Action<Task> observeStop, OperationCanceledException? startupFailure = null) : IHostedService
     {
         public async Task StartAsync(CancellationToken cancellationToken)
         {
             observeStop(host.StopAsync(CancellationToken.None));
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException) when (startupFailure is not null)
+            {
+                throw startupFailure;
+            }
         }
 
         public Task StopAsync(CancellationToken cancellationToken)
             => Task.CompletedTask;
+    }
+
+    /// <summary>
+    ///  Exercises cancellation before Generic Host enters hosted-service startup.
+    /// </summary>
+    private sealed class CallbackHostLifetime(Func<CancellationToken, Task> waitForStart) : IHostLifetime
+    {
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => waitForStart(cancellationToken);
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     /// <summary>

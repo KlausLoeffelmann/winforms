@@ -56,6 +56,7 @@ public sealed class WinFormsApplication : IDisposable
     private bool _stopPosted;
     private bool _uiStopping;
     private bool _cleanupStarted;
+    private bool _disposing;
     private bool _disposed;
     private WinFormsSingleInstance? _singleInstance;
     private EventHandler<WinFormsNextInstanceRequest>? _nextInstance;
@@ -253,10 +254,10 @@ public sealed class WinFormsApplication : IDisposable
     ///   This method blocks until the message loop and coordinated cleanup finish. The application runs once.
     ///  </para>
     /// </remarks>
-    /// <exception cref="ObjectDisposedException">The application is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The application is disposing or disposed.</exception>
     /// <exception cref="InvalidOperationException">
     ///  The caller is not the owning STA, another loop or runner is active, startup has already been
-    ///  activated, or automatic WinForms synchronization-context installation is unavailable.
+    ///  activated, or a usable WinForms synchronization context cannot be established.
     /// </exception>
     public void Run()
         => Run(CancellationToken.None);
@@ -265,13 +266,13 @@ public sealed class WinFormsApplication : IDisposable
     ///  Runs the application until it exits or cancellation requests shutdown.
     /// </summary>
     /// <param name="cancellationToken">A token that requests shutdown without abandoning cleanup.</param>
-    /// <exception cref="ObjectDisposedException">The application is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The application is disposing or disposed.</exception>
     /// <exception cref="InvalidOperationException">The application cannot start on the current thread or context.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested. An accepted run finishes cleanup first.</exception>
     public void Run(CancellationToken cancellationToken)
     {
         VerifyAccess();
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(_disposed || _disposing, this);
         if (_running || _activationAttempted)
         {
             throw new InvalidOperationException(SR.CantNestMessageLoops);
@@ -313,22 +314,21 @@ public sealed class WinFormsApplication : IDisposable
             {
                 TaskCompletionSource hostStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 hostTask = Task.Run(() => CoordinateHostAsync(hostStarted), CancellationToken.None);
-                try
-                {
-                    hostStarted.Task.GetAwaiter().GetResult();
-                }
-                catch (OperationCanceledException) when (StopRequested)
-                {
-                    // Committed shutdown may cancel host startup before UI activation.
-                }
+                hostStarted.Task.GetAwaiter().GetResult();
             }
 
             if (!StopRequested)
             {
                 WindowsFormsSynchronizationContext.InstallIfNeeded();
-                if (!ReferenceEquals(SynchronizationContext.Current, previousContext))
+                var currentContext = SynchronizationContext.Current as WindowsFormsSynchronizationContext;
+                if (!ReferenceEquals(currentContext, previousContext))
                 {
-                    installedContext = (WindowsFormsSynchronizationContext)SynchronizationContext.Current!;
+                    installedContext = currentContext;
+                }
+
+                if (currentContext is not { IsUsableOnCurrentThread: true })
+                {
+                    throw new InvalidOperationException(SR.WinFormsApplication_SynchronizationContextUnavailable);
                 }
 
                 lock (_stateLock)
@@ -820,7 +820,7 @@ public sealed class WinFormsApplication : IDisposable
     }
 
     /// <summary>
-    ///  Disposes an unrun application's resources, or does nothing after completed cleanup.
+    ///  Disposes an unrun application's resources. Reentrant calls during disposal or after cleanup do nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     ///  The calling thread does not own the application, or startup activation or execution is in progress.
@@ -828,7 +828,7 @@ public sealed class WinFormsApplication : IDisposable
     public void Dispose()
     {
         VerifyAccess();
-        if (_disposed)
+        if (_disposed || _disposing)
         {
             return;
         }
@@ -838,10 +838,13 @@ public sealed class WinFormsApplication : IDisposable
             throw new InvalidOperationException(SR.WinFormsApplication_ActivationInProgress);
         }
 
+        _disposing = true;
         try
         {
             CaptureFailure(() => _singleInstance?.StopForApplicationAsync(this).GetAwaiter().GetResult());
             CaptureFailure(DisposeStartupResources);
+
+            // Host shutdown waits for UI cleanup, not for Dispose to return.
             _uiStopped.TrySetResult();
             if (_host is WinFormsApplicationHost stoppedHost)
             {
@@ -863,6 +866,7 @@ public sealed class WinFormsApplication : IDisposable
         {
             _uiStopped.TrySetResult();
             CompleteRun();
+            _disposing = false;
         }
 
         _runFailure?.Throw();
@@ -1167,11 +1171,20 @@ public sealed class WinFormsApplication : IDisposable
     private async Task CoordinateHostAsync(TaskCompletionSource hostStarted)
     {
         CancellationTokenRegistration registration = default;
+        CancellationToken startupToken = _startupCancellation.Token;
         try
         {
             registration = _hostLifetime!.ApplicationStopping.Register(
                 static state => ((WinFormsApplication)state!).RequestStop(), this);
-            await _host!.StartAsync(_startupCancellation.Token).ConfigureAwait(false);
+            await _host!.StartAsync(startupToken).ConfigureAwait(false);
+            hostStarted.TrySetResult();
+        }
+        catch (OperationCanceledException exception) when (
+            (startupToken.IsCancellationRequested && exception.CancellationToken == startupToken)
+            || (_host is WinFormsApplicationHost adapter && adapter.IsStartupCanceledByShutdown(exception.CancellationToken)))
+        {
+            // The host's stopping token can cancel startup before our stopping callback runs.
+            RequestStop();
             hostStarted.TrySetResult();
         }
         catch (Exception exception)

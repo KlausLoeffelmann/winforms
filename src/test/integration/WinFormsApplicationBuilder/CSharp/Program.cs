@@ -1,7 +1,6 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Extensions.DependencyInjection;
@@ -50,10 +49,10 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetColorMode(dark ? SystemColorMode.Dark : SystemColorMode.Classic);
-        Debug.WriteLine($"Session: {(SystemInformation.TerminalServerSession ? "Terminal Services" : "local")}");
-        Debug.WriteLine($"Architecture: {RuntimeInformation.ProcessArchitecture}");
-        Debug.WriteLine($"Color: {(dark ? "dark" : "light")}");
-        Debug.WriteLine($"Backend: {(componentManager ? "component-manager" : "light")}");
+        Console.WriteLine($"Session: {(SystemInformation.TerminalServerSession ? "Terminal Services" : "local")}");
+        Console.WriteLine($"Architecture: {RuntimeInformation.ProcessArchitecture}");
+        Console.WriteLine($"Color: {(dark ? "dark" : "light")}");
+        Console.WriteLine($"Backend: {(componentManager ? "component-manager" : "light")}");
 
         using CancellationTokenSource cancellation = new();
         TaskCompletionSource uiReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -98,13 +97,13 @@ internal static class Program
         application = ownedApplication;
         var hostLifetime = application.Host?.Services.GetRequiredService<IHostApplicationLifetime>();
         using CancellationTokenRegistration hostStopped = hostLifetime?.ApplicationStopped.Register(
-            () => Debug.WriteLine("Host stopped")) ?? default;
+            () => Console.WriteLine("Host stopped")) ?? default;
         application.Lifetime.ApplicationStarted += (_, _) =>
         {
-            Debug.WriteLine("Started");
+            Console.WriteLine("Started");
             SynchronizationContext.Current!.Post(_ =>
             {
-                Debug.WriteLine("UI dispatched");
+                Console.WriteLine("UI dispatched");
                 uiReady.SetResult();
                 if (!smoke || scenario == "background")
                 {
@@ -129,8 +128,8 @@ internal static class Program
                 }
             }, null);
         };
-        application.Lifetime.ApplicationStopping += (_, _) => Debug.WriteLine("Stopping");
-        application.Lifetime.ApplicationStopped += (_, _) => Debug.WriteLine("Stopped");
+        application.Lifetime.ApplicationStopping += (_, _) => Console.WriteLine("Stopping");
+        application.Lifetime.ApplicationStopped += (_, _) => Console.WriteLine("Stopped");
         try
         {
             application.Run(cancellation.Token);
@@ -138,7 +137,7 @@ internal static class Program
         catch (OperationCanceledException exception) when (
             cancellation.IsCancellationRequested && exception.CancellationToken == cancellation.Token)
         {
-            Debug.WriteLine("Canceled after UI cleanup");
+            Console.WriteLine("Canceled after UI cleanup");
         }
 
         // The UI dispatcher has terminated. Observe the shared stop task only after Run returns.

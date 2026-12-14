@@ -43,10 +43,10 @@ Friend Module Program
         Application.EnableVisualStyles()
         Application.SetCompatibleTextRenderingDefault(False)
         Application.SetColorMode(If(dark, SystemColorMode.Dark, SystemColorMode.Classic))
-        Debug.WriteLine($"Session: {If(SystemInformation.TerminalServerSession, "Terminal Services", "local")}")
-        Debug.WriteLine($"Architecture: {RuntimeInformation.ProcessArchitecture}")
-        Debug.WriteLine($"Color: {If(dark, "dark", "light")}")
-        Debug.WriteLine($"Backend: {If(componentManager, "component-manager", "light")}")
+        Console.WriteLine($"Session: {If(SystemInformation.TerminalServerSession, "Terminal Services", "local")}")
+        Console.WriteLine($"Architecture: {RuntimeInformation.ProcessArchitecture}")
+        Console.WriteLine($"Color: {If(dark, "dark", "light")}")
+        Console.WriteLine($"Backend: {If(componentManager, "component-manager", "light")}")
 
         Using cancellation As New CancellationTokenSource()
             Dim uiReady As New TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -98,16 +98,16 @@ Friend Module Program
                     runner.Host?.Services.GetRequiredService(Of IHostApplicationLifetime)()
                 Dim registration As CancellationTokenRegistration
                 If hostLifetime IsNot Nothing Then
-                    registration = hostLifetime.ApplicationStopped.Register(Sub() Debug.WriteLine("Host stopped"))
+                    registration = hostLifetime.ApplicationStopped.Register(Sub() Console.WriteLine("Host stopped"))
                 End If
 
                 Using registration
                     AddHandler runner.Lifetime.ApplicationStarted,
                         Sub(sender, e)
-                            Debug.WriteLine("Started")
+                            Console.WriteLine("Started")
                             SynchronizationContext.Current.Post(
                                 Sub(state)
-                                    Debug.WriteLine("UI dispatched")
+                                    Console.WriteLine("UI dispatched")
                                     uiReady.SetResult()
                                     If Not smoke OrElse scenario = "background" Then
                                         Return
@@ -127,13 +127,13 @@ Friend Module Program
                                 End Sub,
                                 Nothing)
                         End Sub
-                    AddHandler runner.Lifetime.ApplicationStopping, Sub(sender, e) Debug.WriteLine("Stopping")
-                    AddHandler runner.Lifetime.ApplicationStopped, Sub(sender, e) Debug.WriteLine("Stopped")
+                    AddHandler runner.Lifetime.ApplicationStopping, Sub(sender, e) Console.WriteLine("Stopping")
+                    AddHandler runner.Lifetime.ApplicationStopped, Sub(sender, e) Console.WriteLine("Stopped")
                     Try
                         runner.Run(cancellation.Token)
                     Catch exception As OperationCanceledException When _
                         cancellation.IsCancellationRequested AndAlso exception.CancellationToken = cancellation.Token
-                        Debug.WriteLine("Canceled after UI cleanup")
+                        Console.WriteLine("Canceled after UI cleanup")
                     End Try
 
                     ' The UI dispatcher has terminated. Observe the stop task only after Run returns.

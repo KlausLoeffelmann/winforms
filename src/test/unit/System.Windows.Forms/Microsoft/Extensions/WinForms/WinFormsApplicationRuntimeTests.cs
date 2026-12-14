@@ -674,6 +674,42 @@ public class WinFormsApplicationRuntimeTests
     }
 
     [Fact]
+    public void Run_ReplacedWinFormsContext_RejectsBeforeActivationWhenInstallationIsSkipped()
+    {
+        RunOnThread(() =>
+        {
+            WindowsFormsSynchronizationContext.InstallIfNeeded();
+            using var installed = Assert.IsType<WindowsFormsSynchronizationContext>(SynchronizationContext.Current);
+            SynchronizationContext replacement = new();
+            SynchronizationContext.SetSynchronizationContext(replacement);
+            try
+            {
+                int activated = 0;
+                using WinFormsApplication application = WinFormsApplication.CreateBuilder().UseApplicationContext(() =>
+                {
+                    activated++;
+                    return new ApplicationContext();
+                }).Build();
+                application.Lifetime.ApplicationStarted += (_, _) => _ = application.StopAsync();
+
+                InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
+                    () => application.Run(TestContext.Current.CancellationToken));
+
+                exception.Message.Should().Be(SR.WinFormsApplication_SynchronizationContextUnavailable);
+                activated.Should().Be(0);
+                SynchronizationContext.Current.Should().BeSameAs(replacement);
+                WindowsFormsSynchronizationContext.AutoInstall.Should().BeTrue();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(installed);
+                WindowsFormsSynchronizationContext.Uninstall(turnOffAutoInstall: false);
+                SynchronizationContext.SetSynchronizationContext(null);
+            }
+        });
+    }
+
+    [Fact]
     public void Run_MtaThread_RejectsBeforeActivation()
     {
         RunOnThread(() =>
