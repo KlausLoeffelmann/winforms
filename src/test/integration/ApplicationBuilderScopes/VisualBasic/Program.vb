@@ -21,6 +21,7 @@ Namespace ApplicationBuilderScopes.VisualBasic
         Public Sub Main(args As String())
             Dim smoke As Boolean = False
             Dim cancel As Boolean = False
+            Dim cancelModal As Boolean = False
             Dim componentManager As Boolean = False
             Dim theme As String = "classic"
             Dim color As SystemColorMode = SystemColorMode.Classic
@@ -28,6 +29,7 @@ Namespace ApplicationBuilderScopes.VisualBasic
                 Select Case argument
                     Case "--smoke" : smoke = True
                     Case "--cancel" : cancel = True
+                    Case "--cancel-modal" : cancelModal = True
                     Case "--component-manager" : componentManager = True
                     Case "--classic" : color = SystemColorMode.Classic : theme = "classic"
                     Case "--light" : color = SystemColorMode.Classic : theme = "light"
@@ -36,8 +38,12 @@ Namespace ApplicationBuilderScopes.VisualBasic
                 End Select
             Next
 
-            If cancel AndAlso Not smoke Then
-                Throw New ArgumentException("--cancel requires --smoke; interactive windows have a Cancel application button.")
+            If (cancel OrElse cancelModal) AndAlso Not smoke Then
+                Throw New ArgumentException("--cancel and --cancel-modal require --smoke; interactive windows have a Cancel application button.")
+            End If
+
+            If cancel AndAlso cancelModal Then
+                Throw New ArgumentException("Select only one smoke cancellation option.")
             End If
 
             AppContext.SetSwitch("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager)
@@ -67,7 +73,7 @@ Namespace ApplicationBuilderScopes.VisualBasic
                     UseHost(hostBuilder).
                     UseScopedApplicationContext(
                         Function(services, scopes)
-                            context = New SampleContext(scopes, services.GetRequiredService(Of ScopeSession)(), cancellation, smoke, cancel)
+                            context = New SampleContext(scopes, services.GetRequiredService(Of ScopeSession)(), cancellation, smoke, cancel, cancelModal)
                             Return context
                         End Function).
                     Build()
@@ -101,19 +107,26 @@ Namespace ApplicationBuilderScopes.VisualBasic
         Private ReadOnly _applicationSession As ScopeSession
         Private ReadOnly _cancellation As CancellationTokenSource
         Private ReadOnly _cancelSmoke As Boolean
+        Private ReadOnly _cancelModalSmoke As Boolean
         Private _current As WinFormsFormScope
         Private _page As Integer = 1
 
         Friend Sub New(scopes As WinFormsUiScope, applicationSession As ScopeSession,
-                       cancellation As CancellationTokenSource, smoke As Boolean, cancelSmoke As Boolean)
+                       cancellation As CancellationTokenSource, smoke As Boolean, cancelSmoke As Boolean, cancelModalSmoke As Boolean)
             _scopes = scopes
             _applicationSession = applicationSession
             _cancellation = cancellation
             _cancelSmoke = cancelSmoke
+            _cancelModalSmoke = cancelModalSmoke
             _current = CreateWindow("Page 1", Nothing)
             MainForm = _current.Form
             If smoke Then
-                AddHandler MainForm.Shown, Sub(sender, e) MainForm.BeginInvoke(New Action(AddressOf RunSmoke))
+                Dim form = DirectCast(MainForm, ScopeForm)
+                AddHandler form.Shown,
+                    Sub(sender, e)
+                        form.ReportAppliedTheme()
+                        form.BeginInvoke(New Action(AddressOf RunSmoke))
+                    End Sub
             End If
         End Sub
 
@@ -148,13 +161,23 @@ Namespace ApplicationBuilderScopes.VisualBasic
                 If automatic Then
                     AddHandler dialog.Form.Shown,
                         Sub(sender, e) dialog.Form.BeginInvoke(
-                            New Action(Sub() dialog.Form.DialogResult = DialogResult.OK))
+                            New Action(
+                                Sub()
+                                    If _cancelModalSmoke Then
+                                        Console.WriteLine("Canceling from modal dialog")
+                                        _cancellation.Cancel()
+                                    Else
+                                        dialog.Form.DialogResult = DialogResult.OK
+                                    End If
+                                End Sub))
                 End If
 
                 Dim result As DialogResult = dialog.ShowDialog()
                 Console.WriteLine($"Modal result: {result}")
-                DirectCast(owner.Form, ScopeForm).Session.VerifyAlive()
-                _applicationSession.VerifyAlive()
+                If Not _cancellation.IsCancellationRequested AndAlso Not owner.Form.IsDisposed Then
+                    DirectCast(owner.Form, ScopeForm).Session.VerifyAlive()
+                    _applicationSession.VerifyAlive()
+                End If
             End Using
         End Sub
 
@@ -185,6 +208,10 @@ Namespace ApplicationBuilderScopes.VisualBasic
 
                     Console.WriteLine("Modeless scope completed")
                     ShowModal(_current, automatic:=True)
+                    If _cancellation.IsCancellationRequested Then
+                        Return
+                    End If
+
                     Navigate()
                     _current.Form.BeginInvoke(
                         New Action(

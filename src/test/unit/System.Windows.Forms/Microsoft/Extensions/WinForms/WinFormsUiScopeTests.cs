@@ -284,6 +284,33 @@ public class WinFormsUiScopeTests
     }
 
     [WinFormsFact]
+    public void DirectDispose_ChildDisposedHandlerCannotReenterParentTeardown()
+    {
+        List<string> log = [];
+        using ServiceProvider provider = CreateProvider(log);
+        using WinFormsUiScope application = new(provider);
+        WinFormsFormScope parent = application.CreateForm(_ => new Form());
+        WinFormsFormScope child = CreateForm(application, "child", parent);
+        var childForm = (ScopedForm)child.Form;
+        bool parentDisposedDuringChildCleanup = false;
+        childForm.Disposed += (_, _) =>
+        {
+            parent.Form.Dispose();
+            parentDisposedDuringChildCleanup = parent.Form.IsDisposed;
+            log.Add("child Disposed handler finished");
+        };
+        parent.Form.Disposed += (_, _) => log.Add("parent Disposed");
+
+        parent.Form.Dispose();
+
+        Assert.False(parentDisposedDuringChildCleanup);
+        Assert.True(childForm.IsDisposed);
+        Assert.True(parent.Form.IsDisposed);
+        Assert.Equal(1, childForm.Dependency.DisposeCount);
+        Assert.Equal(["child UI", "child Disposed handler finished", "child service", "parent Disposed"], log);
+    }
+
+    [WinFormsFact]
     public void OwnerClose_DisposesDescendantsBeforeOwnerAndRejectsCrossOwnerUse()
     {
         List<string> log = [];
@@ -305,6 +332,73 @@ public class WinFormsUiScopeTests
             ["parent UI", "child UI", "grandchild UI", "grandchild service", "child service", "parent service"],
             log);
         Assert.Throws<ObjectDisposedException>(() => application.CreateForm(_ => new Form(), parent));
+    }
+
+    [WinFormsFact]
+    public void OwnerClose_ShownModelessChild_ClearsOwnershipAndDisposesBothScopes()
+    {
+        List<string> log = [];
+        using ServiceProvider provider = CreateProvider(log);
+        using WinFormsUiScope application = new(provider);
+        WinFormsFormScope parent = CreateForm(application, "parent");
+        WinFormsFormScope child = CreateForm(application, "child", parent);
+        var parentForm = (ScopedForm)parent.Form;
+        var childForm = (ScopedForm)child.Form;
+        childForm.FormClosed += (_, e) => log.Add($"child closed: {e.CloseReason}");
+        parentForm.FormClosed += (_, _) => log.Add("parent closed");
+
+        parent.Show();
+        child.Show();
+
+        Assert.True(parentForm.IsHandleCreated);
+        Assert.True(childForm.IsHandleCreated);
+        Assert.Same(parentForm, childForm.Owner);
+        Assert.Same(childForm, Assert.Single(parentForm.OwnedForms));
+
+        parentForm.Close();
+
+        Assert.True(childForm.IsDisposed);
+        Assert.True(parentForm.IsDisposed);
+        Assert.False(childForm.IsHandleCreated);
+        Assert.False(parentForm.IsHandleCreated);
+        Assert.Null(childForm.Owner);
+        Assert.Empty(parentForm.OwnedForms);
+        Assert.Equal(1, childForm.Dependency.DisposeCount);
+        Assert.Equal(1, parentForm.Dependency.DisposeCount);
+        Assert.Equal(
+            ["child closed: FormOwnerClosing", "parent closed", "parent UI", "child UI", "child service", "parent service"],
+            log);
+    }
+
+    [WinFormsTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Show_AlreadyVisible_PreservesWindowAndScope(bool owned)
+    {
+        List<string> log = [];
+        using ServiceProvider provider = CreateProvider(log);
+        using WinFormsUiScope application = new(provider);
+        WinFormsFormScope? owner = owned ? CreateForm(application, "owner") : null;
+        owner?.Show();
+        WinFormsFormScope lifetime = CreateForm(application, "form", owner);
+        var form = (ScopedForm)lifetime.Form;
+        lifetime.Show();
+        nint handle = form.Handle;
+        form.Text = "Updated window title";
+
+        lifetime.Show();
+
+        Assert.True(form.Visible);
+        Assert.False(form.IsDisposed);
+        Assert.Equal(handle, form.Handle);
+        Assert.Equal("Updated window title", form.Text);
+        Assert.Same(owner?.Form, form.Owner);
+        Assert.Equal(0, form.Dependency.DisposeCount);
+
+        lifetime.Dispose();
+
+        Assert.True(form.IsDisposed);
+        Assert.Equal(1, form.Dependency.DisposeCount);
     }
 
     [WinFormsFact]
@@ -459,6 +553,48 @@ public class WinFormsUiScopeTests
         Assert.Null(form.RuntimeDispose);
         form.ThrowOnDispose = false;
         form.Dispose();
+    }
+
+    [WinFormsFact]
+    public void OwnerDispose_ModelessChildFailsBeforeBase_DoesNotRetryChildOrSkipOtherCleanup()
+    {
+        List<string> log = [];
+        using ServiceProvider provider = CreateProvider(log);
+        using WinFormsUiScope application = new(provider);
+        using ThrowingForm failingForm = new();
+        WinFormsFormScope parent = CreateForm(application, "parent");
+        WinFormsFormScope sibling = CreateForm(application, "sibling", parent);
+        Dependency? failingDependency = null;
+        WinFormsFormScope child = application.CreateForm(services =>
+        {
+            failingDependency = services.GetRequiredService<Dependency>();
+            failingDependency.Name = "child";
+            return failingForm;
+        }, parent);
+
+        try
+        {
+            parent.Show();
+            sibling.Show();
+            child.Show();
+            Assert.Contains(failingForm, parent.Form.OwnedForms);
+
+            Assert.Same(failingForm.Failure, Assert.Throws<InvalidOperationException>(parent.Dispose));
+
+            Assert.Equal(1, failingForm.FailedDisposeAttempts);
+            Assert.Null(failingForm.Owner);
+            Assert.DoesNotContain(failingForm, parent.Form.OwnedForms);
+            Assert.True(sibling.Form.IsDisposed);
+            Assert.True(parent.Form.IsDisposed);
+            Assert.Equal(1, failingDependency!.DisposeCount);
+            Assert.Equal(1, ((ScopedForm)sibling.Form).Dependency.DisposeCount);
+            Assert.Equal(1, ((ScopedForm)parent.Form).Dependency.DisposeCount);
+            Assert.Equal(["parent UI", "child service", "sibling UI", "sibling service", "parent service"], log);
+        }
+        finally
+        {
+            failingForm.ThrowOnDispose = false;
+        }
     }
 
     [WinFormsFact]
@@ -1291,10 +1427,13 @@ public class WinFormsUiScopeTests
 
         internal bool ThrowOnDispose { get; set; } = true;
 
+        internal int FailedDisposeAttempts { get; private set; }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing && ThrowOnDispose)
             {
+                FailedDisposeAttempts++;
                 throw Failure;
             }
 

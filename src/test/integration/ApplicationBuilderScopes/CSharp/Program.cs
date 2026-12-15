@@ -26,6 +26,7 @@ internal static class Program
 
         bool smoke = false;
         bool cancel = false;
+        bool cancelModal = false;
         bool componentManager = false;
         string theme = "classic";
         SystemColorMode color = SystemColorMode.Classic;
@@ -35,6 +36,7 @@ internal static class Program
             {
                 case "--smoke": smoke = true; break;
                 case "--cancel": cancel = true; break;
+                case "--cancel-modal": cancelModal = true; break;
                 case "--component-manager": componentManager = true; break;
                 case "--classic": color = SystemColorMode.Classic; theme = "classic"; break;
                 case "--light": color = SystemColorMode.Classic; theme = "light"; break;
@@ -43,9 +45,14 @@ internal static class Program
             }
         }
 
-        if (cancel && !smoke)
+        if ((cancel || cancelModal) && !smoke)
         {
-            throw new ArgumentException("--cancel requires --smoke; interactive windows have a Cancel application button.");
+            throw new ArgumentException("--cancel and --cancel-modal require --smoke; interactive windows have a Cancel application button.");
+        }
+
+        if (cancel && cancelModal)
+        {
+            throw new ArgumentException("Select only one smoke cancellation option.");
         }
 
         AppContext.SetSwitch("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
@@ -70,7 +77,7 @@ internal static class Program
                 return session;
             })))
             .UseScopedApplicationContext((services, scopes) =>
-                context = new SampleContext(scopes, services.GetRequiredService<ScopeSession>(), cancellation, smoke, cancel))
+                context = new SampleContext(scopes, services.GetRequiredService<ScopeSession>(), cancellation, smoke, cancel, cancelModal))
             .Build();
         try
         {
@@ -105,21 +112,28 @@ internal sealed class SampleContext : ApplicationContext
     private readonly ScopeSession _applicationSession;
     private readonly CancellationTokenSource _cancellation;
     private readonly bool _cancelSmoke;
+    private readonly bool _cancelModalSmoke;
     private WinFormsFormScope _current;
     private int _page = 1;
 
     internal SampleContext(WinFormsUiScope scopes, ScopeSession applicationSession,
-        CancellationTokenSource cancellation, bool smoke, bool cancelSmoke)
+        CancellationTokenSource cancellation, bool smoke, bool cancelSmoke, bool cancelModalSmoke)
     {
         _scopes = scopes;
         _applicationSession = applicationSession;
         _cancellation = cancellation;
         _cancelSmoke = cancelSmoke;
+        _cancelModalSmoke = cancelModalSmoke;
         _current = CreateWindow("Page 1", owner: null);
         MainForm = _current.Form;
         if (smoke)
         {
-            MainForm.Shown += (_, _) => MainForm.BeginInvoke(RunSmoke);
+            var form = (ScopeForm)MainForm;
+            form.Shown += (_, _) =>
+            {
+                form.ReportAppliedTheme();
+                form.BeginInvoke(RunSmoke);
+            };
         }
     }
 
@@ -151,13 +165,27 @@ internal sealed class SampleContext : ApplicationContext
         using WinFormsFormScope dialog = CreateWindow("Modal", owner);
         if (automatic)
         {
-            dialog.Form.Shown += (_, _) => dialog.Form.BeginInvoke(() => dialog.Form.DialogResult = DialogResult.OK);
+            dialog.Form.Shown += (_, _) => dialog.Form.BeginInvoke(() =>
+            {
+                if (_cancelModalSmoke)
+                {
+                    Console.WriteLine("Canceling from modal dialog");
+                    _cancellation.Cancel();
+                }
+                else
+                {
+                    dialog.Form.DialogResult = DialogResult.OK;
+                }
+            });
         }
 
         DialogResult result = dialog.ShowDialog();
         Console.WriteLine($"Modal result: {result}");
-        ((ScopeForm)owner.Form).Session!.VerifyAlive();
-        _applicationSession.VerifyAlive();
+        if (!_cancellation.IsCancellationRequested && !owner.Form.IsDisposed)
+        {
+            ((ScopeForm)owner.Form).Session!.VerifyAlive();
+            _applicationSession.VerifyAlive();
+        }
     }
 
     private void Navigate()
@@ -191,6 +219,11 @@ internal sealed class SampleContext : ApplicationContext
 
             Console.WriteLine("Modeless scope completed");
             ShowModal(_current, automatic: true);
+            if (_cancellation.IsCancellationRequested)
+            {
+                return;
+            }
+
             Navigate();
             _current.Form.BeginInvoke(() =>
             {

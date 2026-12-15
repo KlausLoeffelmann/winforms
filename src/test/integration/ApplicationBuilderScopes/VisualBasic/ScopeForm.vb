@@ -38,6 +38,12 @@ Namespace ApplicationBuilderScopes.VisualBasic
             End Get
         End Property
 
+        Friend Sub ReportAppliedTheme()
+            Console.WriteLine($"High Contrast: {SystemInformation.HighContrast}")
+            Console.WriteLine(
+                $"Applied theme: color={Application.ColorMode}; dark={Application.IsDarkModeEnabled}; styles={EffectiveVisualStylesMode}")
+        End Sub
+
         Friend Sub VerifyAssignment()
             If Session Is Nothing OrElse Not ReferenceEquals(Session, SessionView.Session) OrElse
                 Not ReferenceEquals(Session, SessionWorker.Session) Then

@@ -104,6 +104,7 @@ public sealed class WinFormsFormScope : IDisposable
     /// </summary>
     /// <remarks>
     ///  <para>
+    ///   Showing an already-visible owned form leaves it unchanged.
     ///   Hiding the form, recreating its handle, or canceling a close does not release its services.
     ///   The scope ends with actual form disposal or application teardown.
     ///  </para>
@@ -115,6 +116,11 @@ public sealed class WinFormsFormScope : IDisposable
     public void Show()
     {
         VerifyCanShow();
+        if (_owner is not null && Form.Visible)
+        {
+            return;
+        }
+
         List<Exception> failures = [];
         try
         {
@@ -208,7 +214,6 @@ public sealed class WinFormsFormScope : IDisposable
         }
 
         _disposing = true;
-        Form.RuntimeDispose = null;
         List<Exception> failures = [];
         try
         {
@@ -223,6 +228,8 @@ public sealed class WinFormsFormScope : IDisposable
         }
         finally
         {
+            // Keep reentrant Form.Dispose calls routed through the scope until teardown unwinds.
+            Form.RuntimeDispose = null;
             _disposing = false;
         }
 
@@ -256,8 +263,9 @@ public sealed class WinFormsFormScope : IDisposable
 
         if (!_uiDisposed)
         {
-            // A derived override may throw before reaching the Form hook; still release its scope.
-            WinFormsUiScope.Capture(failures, () => DisposeFromForm(static () => { }));
+            // A derived override that skips the Form hook also skips normal owner removal.
+            // Detach before releasing services so the owner cannot retry through OwnedForms.
+            WinFormsUiScope.Capture(failures, () => DisposeFromForm(() => Form.Owner = null));
         }
         else
         {

@@ -21,8 +21,9 @@ $env:DOTNET_ROOT=Join-Path $PWD '.dotnet'
 .\.dotnet\dotnet.exe run --no-build --project src\test\integration\ApplicationBuilderScopes\VisualBasic\ApplicationBuilderScopes.VisualBasic.vbproj -- --light
 ```
 
-Options: `--classic`, `--light`, `--dark`, `--component-manager`, `--smoke`,
-and `--cancel` (the last option requires `--smoke`). Classic omits visual-style initialization.
+Options: `--classic`, `--light`, `--dark`, `--component-manager`, and `--smoke`.
+With `--smoke`, use `--cancel` to cancel after navigation or `--cancel-modal` to cancel
+from an active modal dialog. Classic omits visual-style initialization.
 Light enables visual styles with Classic color mode; Dark enables visual styles and Dark color mode.
 Color flags do not change the process's OS theme.
 
@@ -65,21 +66,23 @@ $env:DOTNET_ROOT=Join-Path $PWD '.dotnet'
   --no-progress --report-trx
 ```
 
-The 24 process cases combine two languages, three color selections, two message-loop backends,
-and normal/canceled completion. Each isolated process exercises modeless close, modal close,
-navigation, typed child assignment, UI-before-service disposal, and exactly-once scope cleanup.
+The 36 process cases combine two languages, three color selections, two message-loop backends,
+and normal completion, cancellation after navigation, or cancellation from an active modal dialog.
+Each isolated process exercises modeless close, typed child assignment, UI-before-service disposal,
+and exactly-once scope cleanup. The modal cancellation cases skip navigation during shutdown.
 UI actions are event-driven; the process deadline is only a hang guard.
 These cases are included in the existing integration-test project and public x64/x86 CI jobs.
+
+Six separate process cases check the applied `Application.ColorMode`, whether WinForms enabled
+dark colors, and the shown form's effective visual styles mode for each language and color option.
+They account for Windows High Contrast overriding dark colors. These are runtime configuration
+checks, not pixel or visual acceptance tests.
 
 Two additional local Designer cases construct the actual sample Forms without runtime services,
 create and site their UserControl/component types through `IDesignerHost`, and reconstruct those
 added objects through CodeDOM serialization. Referenced types and in-memory ResX metadata are
 provided explicitly; no legacy binary serializer is enabled. These cases do not save/reload a
 root source document or certify Visual Studio OOP behavior.
-
-Local Debug/x64 result: the build command above passed with zero warnings/errors; the test command
-above passed **26 cases**, with zero failures/skips. Targeted whitespace formatting verification
-and `git diff --check` also passed. No remote CI or other architecture/configuration pass is claimed.
 
 ## Manual and external acceptance still required
 
