@@ -15,6 +15,8 @@ namespace ApplicationBuilderInfrastructure;
 /// </summary>
 public static class SampleApplication
 {
+    public const string SettingsApplicationId = "ApplicationBuilderInfrastructureSample";
+
     public static int Run(
         string[] args,
         Func<SampleSession, Form> createForm,
@@ -40,7 +42,7 @@ public static class SampleApplication
                         .Validate(options => options.WorkDelayMilliseconds is >= 1 and <= 30000,
                             "Sample:WorkDelayMilliseconds must be between 1 and 30000.")
                         .ValidateOnStart();
-                    services.AddJsonUserSettings("ApplicationBuilderInfrastructureSample", 2,
+                    services.AddJsonUserSettings(SettingsApplicationId, 2,
                         PreferencesJsonContext.Default.SamplePreferences, () => new SamplePreferences(), options =>
                         {
                             options.StorageDirectory = context.Configuration["Sample:StorageDirectory"];

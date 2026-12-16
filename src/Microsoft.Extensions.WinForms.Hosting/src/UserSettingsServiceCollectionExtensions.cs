@@ -25,6 +25,8 @@ public static class UserSettingsServiceCollectionExtensions
     /// <remarks>
     ///  <para>
     ///   Configuration is snapshotted during registration. No directories or files are created until an operation.
+    ///   Different models use different files even when they share an application ID or storage directory.
+    ///   Unkeyed settings files are not adopted automatically.
     ///   Third-party implementations may replace IUserSettingsService without depending on WinForms internals.
     ///   Defaults, validators, migrations, and legacy mappings must be UI-free and must not reenter the service.
     ///  </para>

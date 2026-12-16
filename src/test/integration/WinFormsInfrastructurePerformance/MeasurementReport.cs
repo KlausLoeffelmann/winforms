@@ -44,6 +44,7 @@ internal sealed class CycleResult
     public bool WorkerStopped { get; set; }
     public bool FlushAfterUi { get; set; }
     public int FlushedRecords { get; set; }
+    public int TimedFlushedRecords { get; set; }
     public int NotificationCount { get; set; }
     public int HealthScopeDisposals { get; set; }
 }
@@ -60,6 +61,8 @@ internal sealed record ResourceCheckpoint(
     int KernelHandles,
     uint GdiObjects,
     uint UserObjects,
+    int ReleasedFiles,
+    bool ReleasedDirectory,
     int LiveForms,
     int LiveApplications,
     int LiveProviders);

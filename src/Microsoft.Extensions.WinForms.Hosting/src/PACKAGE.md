@@ -493,10 +493,23 @@ services.AddJsonUserSettings(Of Preferences)(
     Function() New Preferences())
 ```
 
-The default file is `<LocalApplicationData>\WinForms\<ApplicationId>\settings.json`, not the
-installation directory, current working directory, or a version-specific executable directory.
-An explicit absolute `StorageDirectory` overrides it. The default contention timeout is ten seconds;
-`LockTimeout` changes it. Options and migrations are snapshotted during registration.
+The default directory is `<LocalApplicationData>\WinForms\<ApplicationId>`, not the installation
+directory or current working directory. `StorageDirectory` can override that directory, but each
+model still uses its own `settings.<model-key>.json` file. The key uses the model's qualified type
+name and assembly identity (excluding assembly version), including the identities of any generic
+arguments. Different models can share a directory without sharing data or locks. Moving or renaming
+the type or changing its assembly name or signing identity requires moving its store explicitly.
+The default contention timeout is ten seconds; `LockTimeout` changes it. Options and migrations
+are snapshotted during registration.
+
+To adopt an unkeyed `settings.json` from an earlier build, stop all applications using the store
+and confirm which model owns the old data. Use
+`JsonUserSettingsOptions<Preferences>.GetSettingsPath("Contoso.Editor", storageDirectory)` to
+resolve that model's destination (`null` uses the default directory). If the destination and its
+`.bak` do not exist, copy the old primary and, if present, its backup to the model-specific path
+and that path plus `.bak`, respectively. Keep the original files until the application's normal
+load or schema upgrade succeeds. Do not copy the old lock file. The provider never guesses which
+model owns an unkeyed file and does not read, move, or overwrite it.
 
 ### Loading, saving, and resetting
 
@@ -515,7 +528,7 @@ be UI-free; they must not reenter the service while its storage lock is held.
 
 The envelope has exactly `schemaVersion`, `revision`, and `settings`. Save serializes and validates
 the typed model, flushes a same-directory temporary file, and atomically replaces the primary,
-keeping the previous valid document in `settings.json.bak`. A persistent `settings.json.lock` file
+keeping the previous valid document at the primary path plus `.bak`. A persistent `.lock` sidecar
 coordinates instances/processes using exclusive sharing; do not delete it to bypass contention.
 Every operation releases its file handles. There is no file watcher, settings configuration
 projection, network sync, implicit health check, or logging of settings payloads.
@@ -536,7 +549,7 @@ succeed before the primary changes. `UpgradeAsync` is idempotent at the current 
 
 Malformed JSON, invalid envelopes, and unacceptable typed data never silently reset. Explicit
 `RecoverAsync` first validates a compatible backup. It preserves the damaged primary as
-`settings.json.corrupt.<unique-id>`, restores the backup atomically, and returns an observable commit.
+the primary path plus `.corrupt.<unique-id>`, restores the backup atomically, and returns an observable commit.
 It refuses to replace an already-valid or newer primary. If the backup is absent, incompatible, or
 invalid, recovery fails without replacing either input. Validators should throw
 `InvalidDataException` for invalid model state so explicit recovery recognizes that rejection.

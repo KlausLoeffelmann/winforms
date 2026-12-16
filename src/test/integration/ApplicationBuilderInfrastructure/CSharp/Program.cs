@@ -122,7 +122,7 @@ public sealed class InfrastructureForm : Form
     protected override async void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
-        if (e.Cancel || _allowClose)
+        if (e.Cancel || _allowClose || e.CloseReason != CloseReason.UserClosing)
         {
             return;
         }

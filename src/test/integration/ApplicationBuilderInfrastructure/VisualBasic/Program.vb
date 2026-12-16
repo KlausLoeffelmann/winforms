@@ -122,7 +122,7 @@ Public NotInheritable Class InfrastructureForm
 
     Protected Overrides Async Sub OnFormClosing(e As FormClosingEventArgs)
         MyBase.OnFormClosing(e)
-        If e.Cancel OrElse _allowClose Then
+        If e.Cancel OrElse _allowClose OrElse e.CloseReason <> CloseReason.UserClosing Then
             Return
         End If
 

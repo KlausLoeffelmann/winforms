@@ -37,6 +37,7 @@
     <ProjectReference Include="..\ApplicationBuilderScopes\VisualBasic\ApplicationBuilderScopes.VisualBasic.vbproj" />
     <ProjectReference Include="..\ApplicationBuilderInfrastructure\CSharp\ApplicationBuilderInfrastructure.CSharp.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="..\ApplicationBuilderInfrastructure\VisualBasic\ApplicationBuilderInfrastructure.VisualBasic.vbproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\ApplicationBuilderInfrastructure\Shared\ApplicationBuilderInfrastructure.Shared.csproj" />
     <ProjectReference Include="..\ApplicationBuilderAdoption\Migration\CSharp\ApplicationBuilderAdoption.Migration.CSharp.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="..\ApplicationBuilderAdoption\Migration\VisualBasic\ApplicationBuilderAdoption.Migration.VisualBasic.vbproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="..\ApplicationBuilderAdoption\Enterprise\CSharp\ApplicationBuilderAdoption.Enterprise.CSharp.csproj" ReferenceOutputAssembly="false" Private="false" />

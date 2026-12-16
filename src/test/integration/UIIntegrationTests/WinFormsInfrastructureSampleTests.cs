@@ -3,6 +3,9 @@
 
 using System.Text.Json;
 using System.Windows.Forms.IntegrationTests.Common;
+using ApplicationBuilderInfrastructure;
+using Microsoft.Extensions.WinForms;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace System.Windows.Forms.UITests;
 
@@ -28,6 +31,7 @@ public class WinFormsInfrastructureSampleTests(ITestOutputHelper output)
         Directory.CreateDirectory(storage);
         try
         {
+            string primary = JsonUserSettingsOptions<SamplePreferences>.GetSettingsPath(SampleApplication.SettingsApplicationId, storage);
             (int exitCode, string transcript, string errors) = await RunAsync(language, storage, scenario);
             Assert.Contains("STARTED Development; command-line caption;", transcript);
             if (scenario == "worker-failure")
@@ -54,18 +58,44 @@ public class WinFormsInfrastructureSampleTests(ITestOutputHelper output)
                 Assert.Contains("HANDLED controlled UI exception", transcript);
                 Assert.Contains("OPERATION Reload", transcript);
                 using JsonDocument document = JsonDocument.Parse(await File.ReadAllTextAsync(
-                    Path.Combine(storage, "settings.json"), TestContext.Current.CancellationToken));
+                    primary, TestContext.Current.CancellationToken));
                 Assert.Equal(2, document.RootElement.GetProperty("schemaVersion").GetInt32());
                 Assert.Equal(42, document.RootElement.GetProperty("settings").GetProperty("Value").GetInt32());
-                Assert.True(File.Exists(Path.Combine(storage, "settings.json.bak")));
+                Assert.True(File.Exists(primary + ".bak"));
             }
             else
             {
                 Assert.Contains("CANCELED Wait", transcript);
                 Assert.True(transcript.IndexOf("CANCELED Wait", StringComparison.Ordinal)
                     < transcript.IndexOf("DRAINED owner operations", StringComparison.Ordinal));
-                Assert.False(File.Exists(Path.Combine(storage, "settings.json")));
+                Assert.False(File.Exists(primary));
             }
+        }
+        finally
+        {
+            Directory.Delete(storage, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("CSharp", false)]
+    [InlineData("VisualBasic", false)]
+    [InlineData("CSharp", true)]
+    [InlineData("VisualBasic", true)]
+    public async Task Sample_AcceptsWindowsSessionEnd(string language, bool logoff)
+    {
+        string storage = Path.Combine(Path.GetTempPath(), $"WinFormsInfrastructure-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(storage);
+        try
+        {
+            (int exitCode, string transcript, string errors) = await RunAsync(
+                language, storage, scenario: "", sessionEndIsLogoff: logoff);
+            Assert.Equal(0, exitCode);
+            Assert.Empty(errors);
+            Assert.Contains("STOPPED background worker", transcript);
+            Assert.Equal(1, transcript.Split("DISPOSED sample session", StringSplitOptions.None).Length - 1);
+            int drained = transcript.IndexOf("DRAINED owner operations before provider disposal", StringComparison.Ordinal);
+            Assert.True(drained >= 0 && drained < transcript.IndexOf("DISPOSED sample session", StringComparison.Ordinal));
         }
         finally
         {
@@ -84,7 +114,7 @@ public class WinFormsInfrastructureSampleTests(ITestOutputHelper output)
         Directory.CreateDirectory(storage);
         try
         {
-            string primary = Path.Combine(storage, "settings.json");
+            string primary = JsonUserSettingsOptions<SamplePreferences>.GetSettingsPath(SampleApplication.SettingsApplicationId, storage);
             string original = scenario == "upgrade"
                 ? """{"schemaVersion":1,"revision":1,"settings":{"Value":42}}"""
                 : """{"schemaVersion":2,"revision":1,"settings":{"Value":42}}""";
@@ -169,7 +199,7 @@ public class WinFormsInfrastructureSampleTests(ITestOutputHelper output)
 
     private async Task<(int ExitCode, string Transcript, string Errors)> RunAsync(
         string language, string storage, string scenario,
-        string? captionOverride = "command-line caption", params string[] additionalArguments)
+        string? captionOverride = "command-line caption", bool? sessionEndIsLogoff = null, params string[] additionalArguments)
     {
         DirectoryInfo? projectOutput = new(AppContext.BaseDirectory);
         while (projectOutput is not null && projectOutput.Name != typeof(WinFormsInfrastructureSampleTests).Assembly.GetName().Name)
@@ -214,6 +244,19 @@ public class WinFormsInfrastructureSampleTests(ITestOutputHelper output)
         watchdog.CancelAfter(TimeSpan.FromSeconds(60));
         try
         {
+            if (sessionEndIsLogoff is bool logoff)
+            {
+                HWND window;
+                while ((window = (HWND)process.MainWindowHandle).IsNull)
+                {
+                    Assert.False(process.HasExited, "The sample exited before showing its main window.");
+                    await Task.Delay(50, watchdog.Token);
+                    process.Refresh();
+                }
+
+                SendSessionEndMessages(window, logoff);
+            }
+
             await process.WaitForExitAsync(watchdog.Token);
         }
         finally
@@ -231,5 +274,17 @@ public class WinFormsInfrastructureSampleTests(ITestOutputHelper output)
         output.WriteLine(errors);
 
         return (process.ExitCode, transcript, errors);
+    }
+
+    private static unsafe void SendSessionEndMessages(HWND window, bool logoff)
+    {
+        const uint EndSessionLogoff = 0x80000000;
+        LPARAM flags = (LPARAM)(logoff ? EndSessionLogoff : 0);
+        nuint accepted = 0;
+        Assert.NotEqual(default, PInvoke.SendMessageTimeout(window, PInvokeCore.WM_QUERYENDSESSION,
+            default, flags, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, 5000, &accepted));
+        Assert.NotEqual((nuint)0, accepted);
+        Assert.NotEqual(default, PInvoke.SendMessageTimeout(window, PInvokeCore.WM_ENDSESSION,
+            (WPARAM)1, flags, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, 5000, null));
     }
 }

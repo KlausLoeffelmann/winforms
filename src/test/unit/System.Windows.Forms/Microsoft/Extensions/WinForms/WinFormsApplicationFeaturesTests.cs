@@ -500,7 +500,7 @@ public class WinFormsApplicationFeaturesTests
                 application.Run();
 
                 prepared.Should().Be(enableSave ? 1 : 0);
-                string path = Path.Combine(directory.FullName, "settings.json");
+                string path = JsonUserSettingsOptions<SettingsModel>.GetSettingsPath("lifecycle-product", directory.FullName);
                 File.Exists(path).Should().Be(enableSave);
                 if (enableSave)
                 {

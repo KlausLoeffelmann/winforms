@@ -57,12 +57,15 @@ Microsoft.Extensions.WinForms.JsonUserSettingsOptions<T>.LockTimeout.set -> void
 Microsoft.Extensions.WinForms.JsonUserSettingsOptions<T>.Validate.get -> System.Action<T!>?
 Microsoft.Extensions.WinForms.JsonUserSettingsOptions<T>.Validate.set -> void
 Microsoft.Extensions.WinForms.JsonUserSettingsOptions<T>.Migrations.get -> System.Collections.Generic.IDictionary<int, System.Func<System.Text.Json.JsonElement, System.Text.Json.JsonElement>!>!
+static Microsoft.Extensions.WinForms.JsonUserSettingsOptions<T>.GetSettingsPath(string! applicationId, string? storageDirectory = null) -> string!
 Microsoft.Extensions.WinForms.UserSettingsCommit
+Microsoft.Extensions.WinForms.UserSettingsCommit.UserSettingsCommit(int schemaVersion, long revision, System.Text.Json.JsonElement settings, System.Threading.Tasks.Task! notificationCompletion) -> void
 Microsoft.Extensions.WinForms.UserSettingsCommit.SchemaVersion.get -> int
 Microsoft.Extensions.WinForms.UserSettingsCommit.Revision.get -> long
 Microsoft.Extensions.WinForms.UserSettingsCommit.Settings.get -> System.Text.Json.JsonElement
 Microsoft.Extensions.WinForms.UserSettingsCommit.NotificationCompletion.get -> System.Threading.Tasks.Task!
 Microsoft.Extensions.WinForms.UserSettingsChangedEventArgs
+Microsoft.Extensions.WinForms.UserSettingsChangedEventArgs.UserSettingsChangedEventArgs(Microsoft.Extensions.WinForms.UserSettingsCommit! commit) -> void
 Microsoft.Extensions.WinForms.UserSettingsChangedEventArgs.Commit.get -> Microsoft.Extensions.WinForms.UserSettingsCommit!
 Microsoft.Extensions.WinForms.WinFormsDiagnosticSource
 Microsoft.Extensions.WinForms.WinFormsDiagnosticSource.ApplicationStarted = 0 -> Microsoft.Extensions.WinForms.WinFormsDiagnosticSource

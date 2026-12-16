@@ -171,7 +171,7 @@ public class WinFormsServiceIntegrationTests
     public void Run_HostedSettings_UpgradeConcurrentWritesAndExplicitRecoveryPersistAcrossApplications()
     {
         DirectoryInfo directory = Directory.CreateTempSubdirectory("WinFormsHostedSettings-");
-        string primary = Path.Combine(directory.FullName, "settings.json");
+        string primary = JsonUserSettingsOptions<SettingsModel>.GetSettingsPath("integration-product", directory.FullName);
         string backup = primary + ".bak";
         try
         {
