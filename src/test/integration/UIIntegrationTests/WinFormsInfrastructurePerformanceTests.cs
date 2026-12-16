@@ -19,6 +19,8 @@ public class WinFormsInfrastructurePerformanceTests(ITestOutputHelper output)
     [InlineData("integrated", "all", false, false)]
     [InlineData("conventional", "configuration", true, false)]
     [InlineData("integrated", "configuration", true, false)]
+    [InlineData("conventional", "logging", false, false)]
+    [InlineData("integrated", "logging", false, false)]
     [InlineData("conventional", "all", false, true)]
     [InlineData("integrated", "all", false, true)]
     public async Task Probe_ReportsEquivalentOperationsAndCompletedLifetimes(
@@ -99,18 +101,23 @@ public class WinFormsInfrastructurePerformanceTests(ITestOutputHelper output)
             Assert.True(cycle.GetProperty("Lifetime").GetProperty("AllocatedBytes").GetInt64() > 0);
             Assert.True(cycle.GetProperty("ReleasedFiles").GetInt32() >= 2);
             JsonElement operations = cycle.GetProperty("Operations");
+            if (workload is "logging" or "all")
+            {
+                Assert.Equal(1, cycle.GetProperty("DisposedServices").GetInt32());
+                Assert.True(cycle.GetProperty("FlushAfterUi").GetBoolean());
+                Assert.Equal(100, cycle.GetProperty("TimedFlushedRecords").GetInt32());
+                Assert.Equal(100, cycle.GetProperty("FlushedRecords").GetInt32());
+                Assert.Equal(100, operations.GetProperty("LoggingDisabled").GetProperty("Operations").GetInt32());
+                Assert.True(operations.GetProperty("ShutdownFlush").GetProperty("Milliseconds").GetDouble() >= 0);
+            }
+
             if (workload == "all")
             {
                 Assert.Equal(1, cycle.GetProperty("ExpectedFailures").GetInt32());
                 Assert.Equal(5, cycle.GetProperty("NotificationCount").GetInt32());
                 Assert.Equal(1, cycle.GetProperty("HealthScopeDisposals").GetInt32());
-                Assert.Equal(1, cycle.GetProperty("DisposedServices").GetInt32());
                 Assert.True(cycle.GetProperty("WorkerStopped").GetBoolean());
-                Assert.True(cycle.GetProperty("FlushAfterUi").GetBoolean());
-                Assert.Equal(100, cycle.GetProperty("FlushedRecords").GetInt32());
-                Assert.Equal(100, operations.GetProperty("LoggingDisabled").GetProperty("Operations").GetInt32());
                 Assert.Equal(2, operations.GetProperty("SettingsSave").GetProperty("Operations").GetInt32());
-                Assert.True(operations.GetProperty("ShutdownFlush").GetProperty("Milliseconds").GetDouble() >= 0);
                 Assert.True(operations.GetProperty("FailureRecovery").GetProperty("Milliseconds").GetDouble() > 0);
                 Assert.True(operations.GetProperty("HealthCheck").GetProperty("Milliseconds").GetDouble() > 0);
             }
@@ -119,7 +126,7 @@ public class WinFormsInfrastructurePerformanceTests(ITestOutputHelper output)
                 Assert.Equal(2, operations.EnumerateObject().Count());
                 Assert.True(operations.TryGetProperty("ConfigurationReload", out _));
             }
-            else
+            else if (workload == "empty")
             {
                 Assert.Empty(operations.EnumerateObject());
                 Assert.Equal(0, cycle.GetProperty("DisposedServices").GetInt32());
@@ -130,6 +137,12 @@ public class WinFormsInfrastructurePerformanceTests(ITestOutputHelper output)
         Assert.Equal(2, checkpoints.GetArrayLength());
         Assert.Equal(0, checkpoints[0].GetProperty("CompletedCycles").GetInt32());
         Assert.Equal(3, checkpoints[1].GetProperty("CompletedCycles").GetInt32());
+        foreach (JsonElement checkpoint in checkpoints.EnumerateArray())
+        {
+            Assert.True(checkpoint.GetProperty("ReleasedFiles").GetInt32() >= 2);
+            Assert.True(checkpoint.GetProperty("ReleasedDirectory").GetBoolean());
+        }
+
         if (mode == "hostless")
         {
             Assert.Equal(0, checkpoints[1].GetProperty("LiveForms").GetInt32());

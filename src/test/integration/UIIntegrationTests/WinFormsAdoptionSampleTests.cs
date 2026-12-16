@@ -140,6 +140,8 @@ public class WinFormsAdoptionSampleTests(ITestOutputHelper output)
     [Theory]
     [InlineData("CSharp", 200)]
     [InlineData("VisualBasic", 200)]
+    [InlineData("CSharp", 302)]
+    [InlineData("VisualBasic", 302)]
     [InlineData("CSharp", 503)]
     [InlineData("VisualBasic", 503)]
     public async Task Backend_HttpResultLeavesUiResponsive(string language, int statusCode)
@@ -162,6 +164,7 @@ public class WinFormsAdoptionSampleTests(ITestOutputHelper output)
             Assert.Contains(statusCode == 200
                 ? "SNAPSHOT Backend reachable: HTTP 200; UI clicks=1"
                 : "SNAPSHOT Backend unavailable; UI clicks=1", transcript);
+            Assert.False(server.Pending(), "The sample should only request the configured endpoint once.");
             Assert.Contains("PASS backend:", transcript);
             AssertHostedOrder(transcript);
             AssertBefore(transcript, "STOPPED backend worker", "DISPOSED backend worker");
@@ -194,8 +197,9 @@ public class WinFormsAdoptionSampleTests(ITestOutputHelper output)
         {
         }
 
+        string location = statusCode == 302 ? "Location: /other\r\n" : "";
         await stream.WriteAsync(
-            Encoding.ASCII.GetBytes($"HTTP/1.1 {statusCode} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+            Encoding.ASCII.GetBytes($"HTTP/1.1 {statusCode} Test\r\n{location}Content-Length: 0\r\nConnection: close\r\n\r\n"),
             cancellationToken);
     }
 

@@ -1,6 +1,6 @@
 # Microsoft.Extensions.WinForms.Hosting
 
-Opt-in configuration defaults, typed user settings, exception logging, and health diagnostics for the WinForms Application Builder. This is a separate application
+Opt-in configuration defaults, typed user settings, standard logging configuration, exception logging, scoped dialogs, and health diagnostics for the WinForms Application Builder. This is a separate application
 NuGet dependency, not an addition to the WindowsDesktop shared framework. Existing WinForms
 applications and the hostless Application Builder do not acquire configuration providers.
 
@@ -15,6 +15,336 @@ Builder prototype in the framework/runtime, not just this package. The framework
 is referenced privately for compilation; it is not bundled or added as a fictitious NuGet dependency.
 
 ## Configure an application
+
+### Register services through the WinForms builder
+
+`WinFormsApplicationBuilder.Services` accepts standard Microsoft.Extensions.DependencyInjection
+registrations and the optional desktop helpers below. Keep the unbuilt `UseHost` selection:
+registrations are appended to that host's service collection, not a second service provider.
+The collection becomes read-only when Build consumes the builder. Merely reading an empty
+collection does not enable hosting; nonempty registrations without `UseHost` fail at Build.
+
+```csharp
+WinFormsApplicationBuilder builder = WinFormsApplication.CreateBuilder()
+    .UseHost(new HostBuilder().ConfigureWinFormsConfiguration(args))
+    .UseStartupForm<MainForm>();
+
+builder.Services.AddWinFormsUserSettingsService(
+    "MyDesktopApplication", 1, PreferencesJsonContext.Default.Preferences,
+    () => new Preferences());
+builder.Services.AddWinFormsExceptionService(
+    (_, arguments) => HandleUiException(arguments.Exception),
+    failure => ReportLoggingFailure(failure));
+builder.Services.AddHostedService<RefreshWorker>();
+
+using WinFormsApplication application = builder.Build();
+application.Run();
+```
+
+`Preferences`, `PreferencesJsonContext`, `RefreshWorker`, `MainForm`, and the two policy callbacks
+are application-defined. The settings helper delegates to `AddJsonUserSettings` and retains its
+explicit loading, saving, migration, identity, and serialization requirements. The exception
+helper activates the existing `WinFormsExceptionLogging` with the host before startup UI, then
+removes subscriptions with application teardown. Repeated exception registrations retain the first
+policy. Configure logging destinations on the host as usual; this helper does not choose providers
+or change `Application.SetUnhandledExceptionMode`. Do not also call `WinFormsExceptionLogging.Attach`
+for the same application. Diagnostic fallback failures propagate after UI cleanup.
+
+These are additions to the prototype API and remain subject to API review.
+
+### Activate forms and dialogs with scoped services
+
+Use explicit factories to select constructor injection without changing service-free startup.
+`UseScopedStartupForm(services => new MainForm(...))` creates a dedicated startup-form scope.
+`UseScopedApplicationContext` additionally supplies application-scoped services and the public
+`WinFormsUiScope` coordinator for navigation, independent windows, and explicit owner scopes:
+
+```csharp
+WinFormsApplicationBuilder builder = WinFormsApplication.CreateBuilder()
+    .UseHost(new HostBuilder());
+builder.Services.AddScoped<EditorSession>();
+builder.Services.AddWinFormsDialogs();
+builder.UseScopedApplicationContext((services, scopes) =>
+{
+    IWinFormsDialogService dialogs = services.GetRequiredService<IWinFormsDialogService>();
+    WinFormsFormScope main = scopes.CreateForm(provider =>
+        new MainForm(provider.GetRequiredService<EditorSession>()));
+    ((MainForm)main.Form).SettingsRequested += (_, _) =>
+        dialogs.ShowDialog(provider =>
+            new SettingsForm(provider.GetRequiredService<EditorSession>()), main);
+    return new ApplicationContext(main.Form);
+});
+
+using WinFormsApplication application = builder.Build();
+application.Run();
+```
+
+`MainForm`, its `SettingsRequested` event, `SettingsForm`, and `EditorSession` are application-defined.
+Each form/dialog receives a separate scope, not the owner's scoped instances. Pass shared typed
+collaborators explicitly when sharing is intentional. Factories must construct fresh, unshown
+forms; do not resolve container-owned forms from DI. `WinFormsFormScope.Assign` can initialize
+existing designer-created children with their form's typed dependencies without replacing them.
+
+`WinFormsFormScope.Show` supports modeless windows. `ShowDialog` disposes the dialog and its scope
+when the modal invocation returns or fails; owner services stay alive until modal descendants
+unwind. Hiding a window, recreating its handle, or canceling closing does not dispose its scope.
+`WinFormsApplication.UiScope` exposes the same application-owned coordinator on the owning STA
+during scoped activation/execution; it is unavailable before activation, without scoped startup,
+or during shutdown. Do not independently dispose that application-owned coordinator during a run.
+
+`AddWinFormsDialogs` registers a replaceable singleton without creating UI, scopes, or another
+provider. Calls use the application's existing coordinator and reject wrong-thread, stopping,
+disposed, or foreign-owner usage before invoking the factory. A pre-registered
+`IWinFormsDialogService` replacement is preserved.
+
+**Lifetime constraints:** forms must finish service-dependent disposal before `base.Dispose`.
+UI scopes support synchronous `IDisposable` cleanup, not async-only disposable services.
+Use these factories only at runtime; normal parameterless Designer construction and existing
+`UseStartupForm<TForm>()` behavior are unchanged. Public scoped APIs remain prototypes pending review;
+they do not establish out-of-process Designer support.
+
+### Configure standard logging
+
+The optional package supplies `builder.Logging` as a C# 14 extension property, not a new member or
+dependency of `System.Windows.Forms.dll`. Import `Microsoft.Extensions.WinForms` for the property
+and `Microsoft.Extensions.Logging` for standard configuration methods. It returns one stable
+`ILoggingBuilder` whose `Services` is the application's existing service collection. Reading the
+property alone selects no providers, initializes no logger, and preserves hostless behavior.
+Adding logging registrations requires the usual explicit `UseHost` before Build.
+
+```csharp
+IHostBuilder hostBuilder = new HostBuilder()
+    .ConfigureWinFormsConfiguration(args)
+    .ConfigureLogging((context, logging) =>
+        logging.AddConfiguration(context.Configuration.GetSection("Logging")));
+
+WinFormsApplicationBuilder builder = WinFormsApplication.CreateBuilder().UseHost(hostBuilder);
+builder.Logging.UseWinFormsLogging();
+builder.Logging.AddFilter("Microsoft", LogLevel.Warning);
+builder.UseScopedStartupForm(services =>
+    new MainForm(services.GetRequiredService<ILogger<MainForm>>()));
+
+using WinFormsApplication application = builder.Build();
+application.Run();
+```
+
+`MainForm` is application-defined, and its explicit constructor accepts `ILogger<MainForm>`.
+Call from the owning STA after application initialization. The selected host supplies
+`ILoggerFactory` and `ILogger<T>`; the extension does not build another provider or replace a
+host-selected logger factory.
+
+VB uses the ordinary `ConfigureLogging` extension method over that same logging builder.
+The callback runs immediately; failures propagate without consuming the application builder.
+Registrations made before a callback failure remain in the collection.
+
+```vb
+builder.ConfigureLogging(
+    Sub(logging)
+        logging.UseWinFormsLogging()
+        logging.SetMinimumLevel(LogLevel.Information)
+        logging.AddFilter("Microsoft", LogLevel.Warning)
+    End Sub)
+```
+
+`UseWinFormsLogging()` opts into the standard Debug provider only. Debug output requires an attached
+debugger. Repeating the helper on the same builder does not add duplicate Debug providers.
+It preserves filters and other providers; it adds no Console, EventLog, file, network, telemetry,
+or exception subscriptions. Exception routing still requires `AddWinFormsExceptionService` with
+explicit application policy. Merely configuring destinations does not handle application failures.
+
+Standard `SetMinimumLevel`, `AddFilter`, `AddConfiguration`, `BeginScope`, structured messages,
+event IDs, provider-specific options, and application-selected providers use the host's normal
+logging pipeline. Configuration binding/reload must be explicitly selected as above; the
+configuration-only WinForms host helper does not bind logging automatically. Normal application
+log calls control their own exception/data disclosure; filters are not a redaction mechanism.
+
+**Supplied host boundary:** WinForms registrations are appended to the supplied host. Consequently,
+`builder.Logging.ClearProviders()` clears only the WinForms builder's registrations, not providers
+already configured on that host. Clear those using `hostBuilder.ConfigureLogging(logging =>
+logging.ClearProviders())` before passing the host to WinForms. Select each provider in one place:
+adding Debug independently to both the host and WinForms builder can produce duplicate registrations.
+This also applies to hosts created with `Host.CreateDefaultBuilder`, which select their own providers.
+
+File logging remains an explicit third-party provider choice. Configure its storage path, access
+permissions, rotation, retention, privacy, and failure policy; do not assume the installation directory
+is writable. Timestamp formatting is provider-specific; no custom Debug formatter or file logger
+is introduced. For example, an explicitly selected standard SimpleConsole provider supports its own
+timestamp options, but it is not installed by `UseWinFormsLogging`.
+
+Host-created providers remain alive through hosted shutdown and application-stopped diagnostics,
+then follow normal host/container disposal. Caller-supplied provider instances retain their
+documented external ownership. Standard logging failures propagate; the explicit exception adapter
+retains its separate diagnostic fallback. `ILogger` has no universal async flush contract.
+Buffered providers must finish their documented flush operation through an application-owned
+shutdown participant before host disposal; process termination cannot guarantee delivery.
+
+### Coordinate builder extensions with local properties
+
+The core `WinFormsApplicationBuilder.Properties` property exposes a stable
+`IDictionary<object, object>` for extension-specific composition state. It requires no optional
+package or host. Use a private, shared object key per extension to avoid name collisions:
+
+```csharp
+// Inside an extension with a private static readonly object s_registrationKey = new();
+if (!builder.Properties.ContainsKey(s_registrationKey))
+{
+    RegisterApplicationFeature(builder);
+    builder.Properties[s_registrationKey] = true;
+}
+```
+
+```vb
+' Inside an extension with a Private Shared ReadOnly s_registrationKey As New Object().
+If Not builder.Properties.ContainsKey(s_registrationKey) Then
+    RegisterApplicationFeature(builder)
+    builder.Properties(s_registrationKey) = True
+End If
+```
+
+The registration helper is application-defined. Mark completion only after successful registration;
+the bag does not roll back partial work if an extension fails. This is local extension state, not
+configuration, a service locator, persistent user settings, or a copy of `IHostBuilder.Properties`.
+Even identical keys in the host and WinForms bags remain independent. Stored objects are borrowed:
+the builder/application does not clone, serialize, register, or dispose them.
+
+Property access requires the owning thread before Build. Retained dictionaries remain ordinary
+mutable, non-thread-safe dictionaries after consumption; later edits do not configure a built
+application. Coordinate extension setup on the owning thread and manage stored object lifetimes
+explicitly. This API remains a prototype pending review.
+
+### Stage environment overrides
+
+The optional package supplies the C# 14 `builder.Environment` extension property and
+`ConfigureEnvironment(...)` for both C# and VB. These expose `WinFormsApplicationEnvironmentOptions`,
+not a preview or replacement of `IHostEnvironment`.
+
+```csharp
+WinFormsApplicationBuilder builder = WinFormsApplication.CreateBuilder()
+    .UseHost(new HostBuilder().ConfigureWinFormsConfiguration(args));
+builder.Environment.EnvironmentName = Environments.Development;
+builder.Environment.ApplicationName = typeof(MainForm).Assembly.GetName().Name;
+builder.Environment.ContentRootPath = AppContext.BaseDirectory;
+builder.UseStartupForm<MainForm>();
+
+using WinFormsApplication application = builder.Build();
+IHostEnvironment environment = application.Host!.Services.GetRequiredService<IHostEnvironment>();
+application.Run();
+```
+
+```vb
+builder.ConfigureEnvironment(
+    Sub(environment)
+        environment.EnvironmentName = Environments.Development
+        environment.ApplicationName = GetType(MainForm).Assembly.GetName().Name
+        environment.ContentRootPath = AppContext.BaseDirectory
+    End Sub)
+```
+
+Import `Microsoft.Extensions.Hosting` and `Microsoft.Extensions.WinForms`. All three requested
+values initially are null: they inherit the supplied host, rather than reporting guessed defaults.
+Assign null to remove an override. Empty or whitespace values are rejected without replacing the
+previous valid selection. The last valid assignment wins. Merely accessing the options, or
+resetting every override to null, preserves hostless behavior; non-null overrides require `UseHost`.
+
+Explicit overrides are appended to **host configuration**, after the supplied host's own sources,
+before it creates its environment and selects application-name/environment-specific JSON or User
+Secrets. Consequently they override even host command-line settings or later host-builder callbacks.
+Leave values null when host command-line/environment-variable settings should win.
+These options never change process environment variables or the process current directory.
+Relative content roots retain Generic Host path resolution. No directory or file provider is
+created by the setters; the host surfaces invalid/unavailable root errors during Build.
+
+The host remains the sole owner of its effective `IHostEnvironment` and content-root file provider.
+Read effective values through host DI after Build or `HostBuilderContext.HostingEnvironment`
+during application configuration/service callbacks. Standard `IsDevelopment`, `IsStaging`,
+`IsProduction`, and `IsEnvironment` helpers operate on that effective object. Application
+configuration reload does not reconstruct host identity.
+
+Options access and mutation require the builder's owning thread before consumption, including
+retained option references. Callback failures propagate and retain prior edits without consuming
+the builder. Once host Build begins, the builder/options are consumed even on failure. No startup
+UI is created by these APIs.
+
+The core abstraction-only `UseHostConfiguration(IConfigurationBuilder)` seam can instead stage
+an explicit host-configuration recipe. Build snapshots its source list and properties; sources
+and property values are borrowed, not deeply copied. Select either this recipe or the optional
+Environment options, not both. `UseConfiguration` remains a separate application-configuration
+phase and cannot reselect host identity. These additions remain prototypes pending API review.
+
+### Stage application configuration through the WinForms builder
+
+The optional package supplies `builder.Configuration` as a C# 14 extension property returning an
+`IConfigurationBuilder`, **not** a live `ConfigurationManager`. Import
+`Microsoft.Extensions.Configuration` and `Microsoft.Extensions.WinForms`.
+Reading the property alone creates an empty recipe without loading files or starting watchers.
+It preserves hostless behavior; adding sources or properties requires an explicit `UseHost` at Build.
+
+```csharp
+IHostBuilder hostBuilder = new HostBuilder()
+    .ConfigureWinFormsConfiguration(args)
+    .ConfigureServices((context, services) => services.AddOptions<DisplayOptions>()
+        .Bind(context.Configuration.GetSection("Display"))
+        .Validate(options => options.RefreshSeconds > 0, "RefreshSeconds must be positive.")
+        .ValidateOnStart());
+
+WinFormsApplicationBuilder builder = WinFormsApplication.CreateBuilder().UseHost(hostBuilder);
+builder.Configuration.AddJsonFile("desktop-overrides.json", optional: true, reloadOnChange: false);
+builder.UseStartupForm<MainForm>();
+
+using WinFormsApplication application = builder.Build();
+IConfiguration effective = application.Host!.Services.GetRequiredService<IConfiguration>();
+application.Run();
+```
+
+`DisplayOptions` and `MainForm` are application-defined. Relative JSON paths use the selected host's
+content-root file provider unless explicitly overridden. JSON, environment-variable, command-line,
+in-memory, and third-party providers use their standard configuration extension methods.
+Providers are loaded once by the host, before service registration, options validation, and UI
+activation. Standard provider errors propagate; a consumed builder cannot retry a failed host Build.
+
+VB uses the callback over the same staged recipe:
+
+```vb
+builder.ConfigureConfiguration(
+    Sub(configuration)
+        configuration.AddJsonFile("desktop-overrides.json", optional:=True, reloadOnChange:=False)
+    End Sub)
+```
+
+The callback runs immediately; source loading remains deferred until application Build. Callback
+failures do not consume the application builder or undo prior recipe edits. Configure through the
+owning thread before Build. The core abstraction-only `UseConfiguration(IConfigurationBuilder)`
+method also accepts an externally assembled recipe without adding full configuration packages to
+WinForms. Select either that explicit recipe or the optional property/callback; a second selection
+is rejected, rather than silently replacing the first.
+
+**Precedence:** Build snapshots the recipe's source list and property entries, then appends them
+after all application configuration registered on the supplied host, even callbacks registered
+after `UseHost`. Later sources win, so an explicit desktop override can outrank the host's default
+command-line provider. `builder.Configuration.Sources.Clear()` clears only the staged recipe;
+clear host providers on the supplied host if that is the intended policy. Builder properties are
+forwarded before source construction; explicit file-provider/base-path changes can affect host
+sources too. Source objects and property values are borrowed, not deeply cloned.
+
+The host builds and owns the effective root used by `IConfiguration`, logging configuration,
+and options. Read effective values in host service callbacks or through host DI after Build.
+Do not call `builder.Configuration.Build()` to obtain them: that standard method creates a
+separate caller-owned root which does not include the supplied host's sources. Retained recipes
+remain ordinary mutable configuration builders; later recipe edits do not update a built host.
+Do not mutate shared source objects during or after application Build.
+
+Reload remains provider-controlled. Reload the effective host `IConfigurationRoot`, not the recipe,
+and use standard `IOptionsMonitor<T>`/`IOptionsSnapshot<T>` semantics. Notifications are not dispatched
+to the UI thread automatically. Invalid reloads retain standard error/validation behavior, not an
+implicit last-known-good policy. The JSON example disables automatic watchers deliberately.
+
+Staged sources are **application** configuration, not host configuration: adding `environment`,
+`applicationName`, or `contentRoot` keys does not reselect host identity. Configure those on the
+supplied `IHostBuilder` before Build. `ConfigureWinFormsConfiguration(args)` remains the explicit
+desktop-defaults helper; the new property does not install defaults, bind logging, persist settings,
+or start a host by itself. These additions remain prototypes pending API review.
+
+### Configure the selected host
 
 Call `ConfigureWinFormsConfiguration` once on a fresh `HostBuilder`, before customizations. Do not
 combine it with `Host.CreateDefaultBuilder` or `ConfigureDefaults`: those already install providers.
@@ -163,10 +493,23 @@ services.AddJsonUserSettings(Of Preferences)(
     Function() New Preferences())
 ```
 
-The default file is `<LocalApplicationData>\WinForms\<ApplicationId>\settings.json`, not the
-installation directory, current working directory, or a version-specific executable directory.
-An explicit absolute `StorageDirectory` overrides it. The default contention timeout is ten seconds;
-`LockTimeout` changes it. Options and migrations are snapshotted during registration.
+The default directory is `<LocalApplicationData>\WinForms\<ApplicationId>`, not the installation
+directory or current working directory. `StorageDirectory` can override that directory, but each
+model still uses its own `settings.<model-key>.json` file. The key uses the model's qualified type
+name and assembly identity (excluding assembly version), including the identities of any generic
+arguments. Different models can share a directory without sharing data or locks. Moving or renaming
+the type or changing its assembly name or signing identity requires moving its store explicitly.
+The default contention timeout is ten seconds; `LockTimeout` changes it. Options and migrations
+are snapshotted during registration.
+
+To adopt an unkeyed `settings.json` from an earlier build, stop all applications using the store
+and confirm which model owns the old data. Use
+`JsonUserSettingsOptions<Preferences>.GetSettingsPath("Contoso.Editor", storageDirectory)` to
+resolve that model's destination (`null` uses the default directory). If the destination and its
+`.bak` do not exist, copy the old primary and, if present, its backup to the model-specific path
+and that path plus `.bak`, respectively. Keep the original files until the application's normal
+load or schema upgrade succeeds. Do not copy the old lock file. The provider never guesses which
+model owns an unkeyed file and does not read, move, or overwrite it.
 
 ### Loading, saving, and resetting
 
@@ -185,7 +528,7 @@ be UI-free; they must not reenter the service while its storage lock is held.
 
 The envelope has exactly `schemaVersion`, `revision`, and `settings`. Save serializes and validates
 the typed model, flushes a same-directory temporary file, and atomically replaces the primary,
-keeping the previous valid document in `settings.json.bak`. A persistent `settings.json.lock` file
+keeping the previous valid document at the primary path plus `.bak`. A persistent `.lock` sidecar
 coordinates instances/processes using exclusive sharing; do not delete it to bypass contention.
 Every operation releases its file handles. There is no file watcher, settings configuration
 projection, network sync, implicit health check, or logging of settings payloads.
@@ -206,7 +549,7 @@ succeed before the primary changes. `UpgradeAsync` is idempotent at the current 
 
 Malformed JSON, invalid envelopes, and unacceptable typed data never silently reset. Explicit
 `RecoverAsync` first validates a compatible backup. It preserves the damaged primary as
-`settings.json.corrupt.<unique-id>`, restores the backup atomically, and returns an observable commit.
+the primary path plus `.corrupt.<unique-id>`, restores the backup atomically, and returns an observable commit.
 It refuses to replace an already-valid or newer primary. If the backup is absent, incompatible, or
 invalid, recovery fails without replacing either input. Validators should throw
 `InvalidDataException` for invalid model state so explicit recovery recognizes that rejection.

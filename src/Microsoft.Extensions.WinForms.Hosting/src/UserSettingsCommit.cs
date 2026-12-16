@@ -10,8 +10,29 @@ namespace Microsoft.Extensions.WinForms;
 /// </summary>
 public sealed class UserSettingsCommit
 {
-    internal UserSettingsCommit(int schemaVersion, long revision, JsonElement settings, Task notificationCompletion)
+    /// <summary>
+    ///  Creates a snapshot of a committed settings document.
+    /// </summary>
+    /// <param name="schemaVersion">The positive schema version of the committed document.</param>
+    /// <param name="revision">The positive revision of the commit.</param>
+    /// <param name="settings">The committed JSON object. The snapshot does not retain the source document.</param>
+    /// <param name="notificationCompletion">
+    ///  The task representing change notification delivery, or <see cref="Task.CompletedTask"/> when no delivery is pending.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="schemaVersion"/> or <paramref name="revision"/> is not positive.</exception>
+    /// <exception cref="ArgumentException"><paramref name="settings"/> is not a JSON object.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="notificationCompletion"/> is null.</exception>
+    /// <exception cref="ObjectDisposedException">The source JSON document was disposed.</exception>
+    public UserSettingsCommit(int schemaVersion, long revision, JsonElement settings, Task notificationCompletion)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(schemaVersion);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(revision);
+        ArgumentNullException.ThrowIfNull(notificationCompletion);
+        if (settings.ValueKind != JsonValueKind.Object)
+        {
+            throw new ArgumentException(SettingsSR.InvalidModel, nameof(settings));
+        }
+
         SchemaVersion = schemaVersion;
         Revision = revision;
         Settings = settings.Clone();
@@ -44,8 +65,14 @@ public sealed class UserSettingsCommit
 /// </summary>
 public sealed class UserSettingsChangedEventArgs : EventArgs
 {
-    internal UserSettingsChangedEventArgs(UserSettingsCommit commit)
+    /// <summary>
+    ///  Creates the change notification for a committed settings snapshot.
+    /// </summary>
+    /// <param name="commit">The committed snapshot.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="commit"/> is null.</exception>
+    public UserSettingsChangedEventArgs(UserSettingsCommit commit)
     {
+        ArgumentNullException.ThrowIfNull(commit);
         Commit = commit;
     }
 

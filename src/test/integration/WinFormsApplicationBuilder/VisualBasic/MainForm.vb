@@ -46,6 +46,6 @@ Friend NotInheritable Class MainForm
         End If
 
         Controls.Add(layout)
-        AddHandler Disposed, Sub(sender, e) Debug.WriteLine("UI disposed")
+        AddHandler Disposed, Sub(sender, e) Console.WriteLine("UI disposed")
     End Sub
 End Class

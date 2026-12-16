@@ -15,9 +15,15 @@ namespace ApplicationBuilderInfrastructure;
 /// </summary>
 public static class SampleApplication
 {
-    public static int Run(string[] args, Func<SampleSession, Form> createForm)
+    public const string SettingsApplicationId = "ApplicationBuilderInfrastructureSample";
+
+    public static int Run(
+        string[] args,
+        Func<SampleSession, Form> createForm,
+        Action<WinFormsApplicationBuilder> configureBuilder)
     {
         ArgumentNullException.ThrowIfNull(createForm);
+        ArgumentNullException.ThrowIfNull(configureBuilder);
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -29,11 +35,6 @@ public static class SampleApplication
                 .ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(
                     [new("hostBuilder:reloadConfigOnChange", "false")]))
                 .ConfigureWinFormsConfiguration(args)
-                .ConfigureLogging(logging =>
-                {
-                    logging.AddDebug();
-                    logging.AddFilter("Microsoft.Extensions.Diagnostics.HealthChecks", LogLevel.None);
-                })
                 .ConfigureServices((context, services) =>
                 {
                     services.AddOptions<SampleOptions>()
@@ -41,7 +42,7 @@ public static class SampleApplication
                         .Validate(options => options.WorkDelayMilliseconds is >= 1 and <= 30000,
                             "Sample:WorkDelayMilliseconds must be between 1 and 30000.")
                         .ValidateOnStart();
-                    services.AddJsonUserSettings("ApplicationBuilderInfrastructureSample", 2,
+                    services.AddJsonUserSettings(SettingsApplicationId, 2,
                         PreferencesJsonContext.Default.SamplePreferences, () => new SamplePreferences(), options =>
                         {
                             options.StorageDirectory = context.Configuration["Sample:StorageDirectory"];
@@ -55,9 +56,10 @@ public static class SampleApplication
                     services.AddHostedService<SampleWorker>();
                     services.Configure<HostOptions>(options => options.ShutdownTimeout = Timeout.InfiniteTimeSpan);
                 });
+            WinFormsApplicationBuilder builder = WinFormsApplication.CreateBuilder().UseHost(hostBuilder);
+            configureBuilder(builder);
             WinFormsApplication? application = null;
-            using (application = WinFormsApplication.CreateBuilder()
-                .UseHost(hostBuilder)
+            using (application = builder
                 .UseApplicationContext(() =>
                 {
                     session = application!.Host!.Services.GetRequiredService<SampleSession>();

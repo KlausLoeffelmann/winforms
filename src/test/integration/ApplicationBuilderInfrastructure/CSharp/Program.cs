@@ -2,6 +2,9 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Windows.Forms;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.WinForms;
 
 namespace ApplicationBuilderInfrastructure.CSharp;
 
@@ -12,7 +15,13 @@ internal static class Program
 {
     [STAThread]
     private static int Main(string[] args)
-        => SampleApplication.Run(args, session => new InfrastructureForm(session));
+        => SampleApplication.Run(args, session => new InfrastructureForm(session), builder =>
+        {
+            builder.Environment.ApplicationName = typeof(InfrastructureForm).Assembly.GetName().Name;
+            builder.Configuration.AddJsonFile("sample-overrides.json", optional: true, reloadOnChange: false);
+            builder.Logging.UseWinFormsLogging();
+            builder.Logging.AddFilter("Microsoft.Extensions.Diagnostics.HealthChecks", LogLevel.None);
+        });
 }
 
 /// <summary>
@@ -113,7 +122,7 @@ public sealed class InfrastructureForm : Form
     protected override async void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
-        if (e.Cancel || _allowClose)
+        if (e.Cancel || _allowClose || e.CloseReason != CloseReason.UserClosing)
         {
             return;
         }

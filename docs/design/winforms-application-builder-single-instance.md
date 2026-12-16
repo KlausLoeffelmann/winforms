@@ -36,8 +36,10 @@ Broken/late response  -> Unknown once a write was attempted; never automatically
 ```
 
 `ApplicationStarted` is still the existing pre-pump notification, not a paint/readiness guarantee.
-Requests before `_loopEntered` are rejected as NotReady. Posted activation may execute in the
-existing pump (including a nested dialog); it is not a new runner, message loop or provider.
+Requests before startup UI is ready are rejected as `NotReady`, including while the initial
+`Load` handler pumps a modal dialog. Posted activation runs on the existing dispatcher.
+If a deadline expires while a callback or its optional focus work is still running, the
+listener can accept another connection, but nested dispatch rejects it until that work exits.
 Synchronous handlers must terminate and must not recursively wait for host/UI shutdown.
 No framework can make arbitrary nonterminating UI application code safely cancellable.
 
@@ -131,7 +133,7 @@ shutdown cancellation interrupts pending transport I/O and pending dispatch, and
 | HandlerFailed | Callback threw an ordinary exception. It may already have performed partial side effects. No retry, exception-detail transport or escape from native dispatch. |
 | HandledFocusFailed | Callback returned, but optional restore/activation threw. Do not rerun callback to retry focus. |
 | Rejected | Access/peer validation rejected the endpoint or connection. No fallback UI. |
-| Unavailable | Connection failed before any write, or acknowledged queued-dispatch deadline expired before callback entry. No success claim. |
+| Unavailable | Connection failed before any write, an acknowledged queued-dispatch deadline expired before callback entry, or an earlier activation is still executing. No callback runs for the rejected request. |
 | Unknown | Write was attempted but a trustworthy completion response was not obtained, or a callback had begun when its wait ended. Effects may have happened. |
 
 There is no queue-accepted acknowledgement pretending to mean handled. Replies correlate request
@@ -251,6 +253,9 @@ pending-dispatch cancellation/stop, running-handler cancellation with Unknown; c
 failure and later delivery; MainForm-null context; stop suppressing Form restore/focus; lease
 transfer rejection, unrun disposal, stopped dispatcher and joined listener completion.
 Process watchdogs and cleanup refer only to specific test-owned processes and random IPC names.
+Activation tests capture both child output streams with elapsed timestamps for worker entry, the
+pipe exchange, and process exit. Child runners disable unrelated xUnit theory pre-enumeration so
+it does not consume the worker watchdog budget; the watchdog and transport deadlines are unchanged.
 These are not global handle/thread leak measurements or proof of multi-user/elevated/RDP behavior.
 
 Tests were added before behavior changes. The initial red build was blocked by missing COM test

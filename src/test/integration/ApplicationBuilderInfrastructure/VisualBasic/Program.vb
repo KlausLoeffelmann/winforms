@@ -4,6 +4,9 @@
 Imports System
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
+Imports Microsoft.Extensions.Configuration
+Imports Microsoft.Extensions.Logging
+Imports Microsoft.Extensions.WinForms
 
 ''' <summary>
 '''  Starts the VB front end without the Visual Basic application framework or a second message loop.
@@ -11,7 +14,22 @@ Imports System.Windows.Forms
 Public Module Program
     <STAThread>
     Public Function Main(args As String()) As Integer
-        Return SampleApplication.Run(args, Function(session) New InfrastructureForm(session))
+        Return SampleApplication.Run(args, Function(session) New InfrastructureForm(session),
+            Sub(builder)
+                builder.ConfigureEnvironment(
+                    Sub(environment)
+                        environment.ApplicationName = GetType(InfrastructureForm).Assembly.GetName().Name
+                    End Sub)
+                builder.ConfigureConfiguration(
+                    Sub(configuration)
+                        configuration.AddJsonFile("sample-overrides.json", optional:=True, reloadOnChange:=False)
+                    End Sub)
+                builder.ConfigureLogging(
+                    Sub(logging)
+                        logging.UseWinFormsLogging()
+                        logging.AddFilter("Microsoft.Extensions.Diagnostics.HealthChecks", LogLevel.None)
+                    End Sub)
+            End Sub)
     End Function
 End Module
 
@@ -104,7 +122,7 @@ Public NotInheritable Class InfrastructureForm
 
     Protected Overrides Async Sub OnFormClosing(e As FormClosingEventArgs)
         MyBase.OnFormClosing(e)
-        If e.Cancel OrElse _allowClose Then
+        If e.Cancel OrElse _allowClose OrElse e.CloseReason <> CloseReason.UserClosing Then
             Return
         End If
 

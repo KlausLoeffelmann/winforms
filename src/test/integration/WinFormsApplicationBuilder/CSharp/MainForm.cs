@@ -1,7 +1,6 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -56,6 +55,6 @@ internal sealed class MainForm : Form
         }
 
         Controls.Add(layout);
-        Disposed += (_, _) => Debug.WriteLine("UI disposed");
+        Disposed += (_, _) => Console.WriteLine("UI disposed");
     }
 }

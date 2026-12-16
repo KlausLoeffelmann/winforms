@@ -55,6 +55,8 @@ $env:DOTNET_ROOT = Join-Path $PWD '.dotnet'
 
 `background` needs no form activation through DI: the sample registers only its background service.
 The real host is supplied with `UseHost(IHostBuilder)` and remains driven by the application.
+The C# background scenario uses `builder.Services` to register its worker directly; these
+registrations join the selected host's container and retain its lifetime ownership.
 Do not also call `Host.RunAsync` or start another message loop.
 
 Never synchronously wait for a stop task in a UI event handler, or capture a continuation to a
@@ -65,7 +67,7 @@ Unexpected exceptions are not caught or converted into successful exit.
 
 Closing the background window early cancels its readiness wait or current delay. Both workers
 handle cancellation from their own shutdown token as normal completion and report
-`Background work canceled during shutdown` through debug output. Other failures still propagate.
+`Background work canceled during shutdown` through standard output. Other failures still propagate.
 Visual Studio can still pause where `TaskCanceledException` is first thrown if **Break when thrown**
 is enabled for that exception. Continue execution to reach the cancellation handler; that debugger
 pause alone does not mean the exception is unhandled.

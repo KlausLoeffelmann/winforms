@@ -1,8 +1,10 @@
-# Hybrid Application Builder scaffold: disabled
+# C# Blazor Hybrid Application Builder scaffold: disabled
 
 This is source preparation for dotnet/winforms#14967, **not an installable, runnable, or supported
 Hybrid template**. It lives outside the package's `content` directory and deliberately uses
 `template.pending.json`, not `template.json`. Neither CLI nor Visual Studio discovery is enabled.
+The separate [VB host scaffold](../WinFormsApplicationBuilder-Hybrid-VisualBasic) uses a C# Razor
+class library and has the same activation gates.
 
 The project stages a Razor SDK app with one host/provider, executable-relative configuration,
 validated title options, debug logging, a native Designer-safe Form, a root Razor component, and
@@ -34,5 +36,5 @@ Before enabling discovery or activation:
   the payload into `content` or renaming the pending metadata.
 
 No WebView cleanup is inferred from `Disposed`, polling, reflection, synchronous waits, or
-fire-and-forget tasks. The scaffold does not claim single-file, trimming, Native AOT, VB Hybrid,
+fire-and-forget tasks. The scaffold does not claim single-file, trimming, Native AOT,
 automatic user-settings I/O, or actual browser startup.

@@ -674,6 +674,42 @@ public class WinFormsApplicationRuntimeTests
     }
 
     [Fact]
+    public void Run_ReplacedWinFormsContext_RejectsBeforeActivationWhenInstallationIsSkipped()
+    {
+        RunOnThread(() =>
+        {
+            WindowsFormsSynchronizationContext.InstallIfNeeded();
+            using var installed = Assert.IsType<WindowsFormsSynchronizationContext>(SynchronizationContext.Current);
+            SynchronizationContext replacement = new();
+            SynchronizationContext.SetSynchronizationContext(replacement);
+            try
+            {
+                int activated = 0;
+                using WinFormsApplication application = WinFormsApplication.CreateBuilder().UseApplicationContext(() =>
+                {
+                    activated++;
+                    return new ApplicationContext();
+                }).Build();
+                application.Lifetime.ApplicationStarted += (_, _) => _ = application.StopAsync();
+
+                InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
+                    () => application.Run(TestContext.Current.CancellationToken));
+
+                exception.Message.Should().Be(SR.WinFormsApplication_SynchronizationContextUnavailable);
+                activated.Should().Be(0);
+                SynchronizationContext.Current.Should().BeSameAs(replacement);
+                WindowsFormsSynchronizationContext.AutoInstall.Should().BeTrue();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(installed);
+                WindowsFormsSynchronizationContext.Uninstall(turnOffAutoInstall: false);
+                SynchronizationContext.SetSynchronizationContext(null);
+            }
+        });
+    }
+
+    [Fact]
     public void Run_MtaThread_RejectsBeforeActivation()
     {
         RunOnThread(() =>
@@ -809,6 +845,59 @@ public class WinFormsApplicationRuntimeTests
             host.StoppedBeforeUiCleanup.Should().BeFalse();
             host.StopCount.Should().Be(1);
             context.DisposeCount.Should().Be(1);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Run_InternalHostSeam_WaitsForSettingsSaveBeforeStoppingHost(bool componentManager)
+    {
+        using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
+        RunOnThread(() =>
+        {
+            CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+            ConcurrentQueue<string> trace = new();
+            TaskCompletionSource saveEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource releaseSave = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource hostStopEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TestHost host = new(trace, Environment.CurrentManagedThreadId)
+            {
+                OnStop = () => hostStopEntered.SetResult()
+            };
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder()
+                .UseApplicationContext(() => new ApplicationContext())
+                .ConfigureApplicationFeatures(features => features.PrepareSettingsSave = _ => async () =>
+                {
+                    trace.Enqueue("save-start");
+                    saveEntered.SetResult();
+                    await releaseSave.Task;
+                    trace.Enqueue("save-complete");
+                })
+                .Build(host);
+            application.Lifetime.ApplicationStarted += (_, _) =>
+                SynchronizationContext.Current!.Post(_ => application.StartupContext!.ExitThread(), null);
+
+            Task observer = Task.Run(async () =>
+            {
+                try
+                {
+                    await saveEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+                    application.UiCompletion.IsCompleted.Should().BeTrue();
+                    await Assert.ThrowsAsync<TimeoutException>(() =>
+                        hostStopEntered.Task.WaitAsync(TimeSpan.FromSeconds(1), cancellationToken));
+                }
+                finally
+                {
+                    releaseSave.TrySetResult();
+                }
+            });
+
+            application.Run(cancellationToken);
+            observer.GetAwaiter().GetResult();
+
+            trace.Should().ContainInOrder("save-start", "save-complete", "host-stop", "host-dispose");
+            host.StopCount.Should().Be(1);
         });
     }
 
@@ -957,6 +1046,8 @@ public class WinFormsApplicationRuntimeTests
 
         internal Exception? StopFailure { get; init; }
 
+        internal Action? OnStop { get; init; }
+
         internal Task UiCompletion { get; set; } = Task.CompletedTask;
 
         internal bool RanOnUiThread { get; private set; }
@@ -992,6 +1083,7 @@ public class WinFormsApplicationRuntimeTests
             StoppedBeforeUiCleanup = !UiCompletion.IsCompleted;
             StopCount++;
             trace.Enqueue("host-stop");
+            OnStop?.Invoke();
             if (StopFailure is not null)
             {
                 throw StopFailure;

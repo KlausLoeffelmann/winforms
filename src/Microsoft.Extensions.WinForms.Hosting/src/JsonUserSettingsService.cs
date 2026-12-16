@@ -1,6 +1,8 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
@@ -98,14 +100,9 @@ internal sealed class JsonUserSettingsService<T>(JsonUserSettingsService<T>.Regi
             // Never replace a compatible or newer primary through recovery.
             try
             {
-                Document? primary = ReadDocument(registration.PrimaryPath);
+                Document? primary = ReadDocument(registration.PrimaryPath, maximumSchemaVersion: registration.SchemaVersion);
                 if (primary is not null)
                 {
-                    if (primary.SchemaVersion > registration.SchemaVersion)
-                    {
-                        throw new InvalidOperationException(SettingsSR.NewerSchema);
-                    }
-
                     ReadCompatible(primary);
                     throw new InvalidOperationException(SettingsSR.ValidPrimary);
                 }
@@ -200,7 +197,7 @@ internal sealed class JsonUserSettingsService<T>(JsonUserSettingsService<T>.Regi
         }
     }
 
-    private static Document? ReadDocument(string path)
+    private static Document? ReadDocument(string path, int? maximumSchemaVersion = null)
     {
         byte[] bytes;
         try
@@ -217,9 +214,19 @@ internal sealed class JsonUserSettingsService<T>(JsonUserSettingsService<T>.Regi
             using JsonDocument json = JsonDocument.Parse(bytes);
             JsonElement root = json.RootElement;
             if (root.ValueKind != JsonValueKind.Object
-                || root.EnumerateObject().Count() != 3
                 || !root.TryGetProperty("schemaVersion", out JsonElement schema)
-                || schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int version) || version <= 0
+                || schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int version) || version <= 0)
+            {
+                throw new InvalidDataException(SettingsSR.InvalidDocument);
+            }
+
+            // Recovery must not treat a newer envelope as corrupt just because its shape has changed.
+            if (maximumSchemaVersion is int maximum && version > maximum)
+            {
+                throw new InvalidOperationException(SettingsSR.NewerSchema);
+            }
+
+            if (root.EnumerateObject().Count() != 3
                 || !root.TryGetProperty("revision", out JsonElement revision)
                 || revision.ValueKind != JsonValueKind.Number || !revision.TryGetInt64(out long number) || number <= 0
                 || !root.TryGetProperty("settings", out JsonElement settings))
@@ -406,32 +413,17 @@ internal sealed class JsonUserSettingsService<T>(JsonUserSettingsService<T>.Regi
     /// </summary>
     internal sealed class Registration
     {
+        private static readonly string s_fileName = GetFileName();
+
         internal Registration(string applicationId, int version, JsonTypeInfo<T> typeInfo, Func<T> defaults, JsonUserSettingsOptions<T> options)
         {
-            string device = applicationId.Split('.')[0].ToUpperInvariant();
-            bool reserved = device is "CON" or "PRN" or "AUX" or "NUL"
-                || (device.Length == 4 && device[3] is >= '1' and <= '9'
-                    && (device.StartsWith("COM", StringComparison.Ordinal) || device.StartsWith("LPT", StringComparison.Ordinal)));
-            if (applicationId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
-                || applicationId is "." or ".." || applicationId.EndsWith(' ') || applicationId.EndsWith('.')
-                || reserved)
-            {
-                throw new ArgumentException(SettingsSR.InvalidIdentity, nameof(applicationId));
-            }
-
+            PrimaryPath = GetPrimaryPath(applicationId, options.StorageDirectory);
+            Directory = Path.GetDirectoryName(PrimaryPath)!;
             if (options.LockTimeout <= TimeSpan.Zero || options.LockTimeout.TotalMilliseconds > uint.MaxValue - 1)
             {
                 throw new ArgumentOutOfRangeException(nameof(options), SettingsSR.InvalidTimeout);
             }
 
-            string directory = options.StorageDirectory ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinForms", applicationId);
-            if (!Path.IsPathFullyQualified(directory))
-            {
-                throw new ArgumentException(SettingsSR.AbsoluteDirectory, nameof(options));
-            }
-
-            Directory = Path.GetFullPath(directory);
             SchemaVersion = version;
             TypeInfo = typeInfo;
             CreateDefaults = defaults;
@@ -444,8 +436,69 @@ internal sealed class JsonUserSettingsService<T>(JsonUserSettingsService<T>.Regi
             }
         }
 
+        internal static string GetPrimaryPath(string applicationId, string? storageDirectory)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(applicationId);
+            string device = applicationId.Split('.')[0].ToUpperInvariant();
+            bool reserved = device is "CON" or "PRN" or "AUX" or "NUL"
+                || (device.Length == 4 && device[3] is >= '1' and <= '9'
+                    && (device.StartsWith("COM", StringComparison.Ordinal) || device.StartsWith("LPT", StringComparison.Ordinal)));
+            if (applicationId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+                || applicationId is "." or ".." || applicationId.EndsWith(' ') || applicationId.EndsWith('.')
+                || reserved)
+            {
+                throw new ArgumentException(SettingsSR.InvalidIdentity, nameof(applicationId));
+            }
+
+            string directory = storageDirectory ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinForms", applicationId);
+            if (!Path.IsPathFullyQualified(directory))
+            {
+                throw new ArgumentException(SettingsSR.AbsoluteDirectory, nameof(storageDirectory));
+            }
+
+            return Path.Combine(Path.GetFullPath(directory), s_fileName);
+        }
+
+        private static string GetFileName()
+        {
+            using MemoryStream identity = new();
+            using BinaryWriter writer = new(identity);
+            WriteTypeIdentity(writer, typeof(T));
+            writer.Flush();
+            identity.Position = 0;
+
+            return $"settings.{Convert.ToHexString(SHA256.HashData(identity))}.json";
+        }
+
+        private static void WriteTypeIdentity(BinaryWriter writer, Type type)
+        {
+            // Encode closed generic arguments separately: FullName embeds their assembly versions.
+            if (type.IsArray)
+            {
+                writer.Write(true);
+                writer.Write(type.IsSZArray);
+                writer.Write(type.GetArrayRank());
+                WriteTypeIdentity(writer, type.GetElementType()!);
+                return;
+            }
+
+            writer.Write(false);
+            Type definition = type.IsGenericType ? type.GetGenericTypeDefinition() : type;
+            AssemblyName assembly = definition.Assembly.GetName();
+            writer.Write(assembly.Name!);
+            writer.Write(Convert.ToHexString(assembly.GetPublicKeyToken() ?? []));
+            writer.Write(definition.FullName!);
+            Type[] arguments = type.GenericTypeArguments;
+            writer.Write(arguments.Length);
+            foreach (Type argument in arguments)
+            {
+                WriteTypeIdentity(writer, argument);
+            }
+        }
+
         internal string Directory { get; }
-        internal string PrimaryPath => Path.Combine(Directory, "settings.json");
+        internal string PrimaryPath { get; }
         internal string BackupPath => PrimaryPath + ".bak";
         internal int SchemaVersion { get; }
         internal JsonTypeInfo<T> TypeInfo { get; }

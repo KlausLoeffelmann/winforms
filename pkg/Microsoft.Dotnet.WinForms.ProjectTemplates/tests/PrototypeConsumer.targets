@@ -5,10 +5,11 @@
     <StartupObject Condition="'$(TemplateSmoke)' == 'true' and '$(MSBuildProjectExtension)' == '.csproj'">TemplateSmoke</StartupObject>
     <StartupObject Condition="'$(TemplateSmoke)' == 'true' and '$(MSBuildProjectExtension)' == '.vbproj'">$(RootNamespace).TemplateSmoke</StartupObject>
     <OutputType Condition="'$(TemplateSmoke)' == 'true'">Exe</OutputType>
-    <StartupObject Condition="'$(HybridScaffoldSmoke)' == 'true'">HybridScaffoldSmoke</StartupObject>
-    <OutputType Condition="'$(HybridScaffoldSmoke)' == 'true'">Exe</OutputType>
+    <StartupObject Condition="'$(HybridScaffoldSmoke)' == 'true' and '$(UseWindowsForms)' == 'true' and '$(MSBuildProjectExtension)' == '.csproj'">HybridScaffoldSmoke</StartupObject>
+    <StartupObject Condition="'$(HybridScaffoldSmoke)' == 'true' and '$(UseWindowsForms)' == 'true' and '$(MSBuildProjectExtension)' == '.vbproj'">$(RootNamespace).HybridScaffoldSmoke</StartupObject>
+    <OutputType Condition="'$(HybridScaffoldSmoke)' == 'true' and '$(UseWindowsForms)' == 'true'">Exe</OutputType>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(UseWindowsForms)' == 'true'">
     <!-- Match framework dependencies of the local product DLLs, not the older installed desktop pack. -->
     <PackageReference Include="Microsoft.Win32.SystemEvents" Version="$(PrototypeCoreVersion)" />
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="$(PrototypeCoreVersion)" />
@@ -25,10 +26,11 @@
     <Using Include="$(RootNamespace)" Condition="'$(MSBuildProjectExtension)' == '.csproj'" />
     <Compile Include="$(MSBuildThisFileDirectory)TemplateSmoke.vb" Condition="'$(MSBuildProjectExtension)' == '.vbproj'" />
   </ItemGroup>
-  <ItemGroup Condition="'$(HybridScaffoldSmoke)' == 'true'">
-    <Compile Include="$(MSBuildThisFileDirectory)HybridScaffoldSmoke.cs" />
+  <ItemGroup Condition="'$(HybridScaffoldSmoke)' == 'true' and '$(UseWindowsForms)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)HybridScaffoldSmoke.cs" Condition="'$(MSBuildProjectExtension)' == '.csproj'" />
+    <Compile Include="$(MSBuildThisFileDirectory)HybridScaffoldSmoke.vb" Condition="'$(MSBuildProjectExtension)' == '.vbproj'" />
   </ItemGroup>
-  <Target Name="UseExplicitPrototypeWinForms" AfterTargets="ResolveTargetingPackAssets">
+  <Target Name="UseExplicitPrototypeWinForms" AfterTargets="ResolveTargetingPackAssets" Condition="'$(UseWindowsForms)' == 'true'">
     <Error Condition="!Exists('$(PrototypeWinFormsDirectory)\System.Windows.Forms.dll')"
       Text="Build the repository WinForms prototype first. This harness is not a shipping framework reference." />
     <ItemGroup>

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.DotNet.RemoteExecutor;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.WinForms;
 
 namespace System.Windows.Forms.Tests;
@@ -15,6 +16,80 @@ namespace System.Windows.Forms.Tests;
 [Collection("Sequential")]
 public class WinFormsUserSettingsTests
 {
+    [Fact]
+    public void Commit_RejectsInvalidProviderData()
+    {
+        JsonElement settings = JsonSerializer.SerializeToElement(new { Value = 17 });
+
+        Assert.Throws<ArgumentOutOfRangeException>("schemaVersion", () => new UserSettingsCommit(0, 1, settings, Task.CompletedTask));
+        Assert.Throws<ArgumentOutOfRangeException>("revision", () => new UserSettingsCommit(1, 0, settings, Task.CompletedTask));
+        Assert.Throws<ArgumentException>("settings", () => new UserSettingsCommit(1, 1, default, Task.CompletedTask));
+        Assert.Throws<ArgumentException>("settings", () => new UserSettingsCommit(1, 1, JsonSerializer.SerializeToElement(17), Task.CompletedTask));
+        Assert.Throws<ArgumentNullException>("notificationCompletion", () => new UserSettingsCommit(1, 1, settings, null!));
+        Assert.Throws<ArgumentNullException>("commit", () => new UserSettingsChangedEventArgs(null!));
+    }
+
+    [Fact]
+    public void Commit_SnapshotOutlivesSourceDocument()
+    {
+        UserSettingsCommit commit;
+        using (JsonDocument document = JsonDocument.Parse("""{"Value":17}"""))
+        {
+            commit = new UserSettingsCommit(1, 1, document.RootElement, Task.CompletedTask);
+        }
+
+        Assert.Equal(17, commit.Settings.GetProperty("Value").GetInt32());
+    }
+
+    [Fact]
+    public void BuilderRegistration_Defaults_AreAccepted()
+    {
+        IServiceCollection services = new ServiceCollection();
+
+        services.AddWinFormsUserSettingsService().Should().BeSameAs(services);
+        services.Should().ContainSingle(descriptor =>
+            descriptor.ServiceType.IsGenericType
+            && descriptor.ServiceType.GetGenericTypeDefinition() == typeof(IUserSettingsService<>));
+    }
+
+    [WinFormsFact]
+    public async Task BuilderRegistration_UsesExistingTypedSettingsWithoutEagerStorageOrDefaults()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("BuilderSettings-");
+        string root = Path.Combine(directory.FullName, "not-created");
+        int defaults = 0;
+        try
+        {
+            WinFormsApplicationBuilder builder = WinFormsApplication.CreateBuilder()
+                .UseApplicationContext(() => new ApplicationContext())
+                .UseHost(new HostBuilder());
+            IServiceCollection services = builder.Services;
+            services.AddWinFormsUserSettingsService("builder-settings", 1, SettingsJsonContext.Default.SettingsModel,
+                () =>
+                {
+                    defaults++;
+                    return new SettingsModel { Value = 7 };
+                }, options => options.StorageDirectory = root).Should().BeSameAs(services);
+            using WinFormsApplication application = builder.Build();
+            var settings = application.Host!.Services.GetRequiredService<IUserSettingsService<SettingsModel>>();
+            settings.Should().BeOfType<JsonUserSettingsService<SettingsModel>>();
+            application.Host.Services.GetRequiredService<IUserSettingsService<SettingsModel>>().Should().BeSameAs(settings);
+            defaults.Should().Be(0);
+            Directory.Exists(root).Should().BeFalse();
+
+            (await settings.LoadAsync(TestContext.Current.CancellationToken)).Value.Should().Be(7);
+
+            defaults.Should().Be(1);
+            UserSettingsCommit commit = await settings.SaveAsync(new() { Value = 17 }, TestContext.Current.CancellationToken);
+            await commit.NotificationCompletion;
+            (await settings.LoadAsync(TestContext.Current.CancellationToken)).Value.Should().Be(17);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("../other")]
     [InlineData("CON")]
@@ -148,8 +223,30 @@ public class WinFormsUserSettingsTests
     }
 
     [Theory]
+    [InlineData("""{"schemaVersion":2,"revision":6,"settings":{"Value":15},"metadata":{}}""")]
+    [InlineData("""{"schemaVersion":2,"payload":{"Value":15}}""")]
+    public async Task Recovery_NewerSchemaWithDifferentEnvelope_PreservesBothFiles(string primary)
+    {
+        using SettingsScope scope = new();
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        const string Backup = """{"schemaVersion":1,"revision":5,"settings":{"Value":10}}""";
+        await File.WriteAllTextAsync(scope.Primary, primary, cancellationToken);
+        await File.WriteAllTextAsync(scope.Backup, Backup, cancellationToken);
+        byte[] primaryBytes = await File.ReadAllBytesAsync(scope.Primary, cancellationToken);
+        byte[] backupBytes = await File.ReadAllBytesAsync(scope.Backup, cancellationToken);
+
+        Exception? failure = await Record.ExceptionAsync(() => scope.Service.RecoverAsync(cancellationToken));
+
+        Assert.Equal(primaryBytes, await File.ReadAllBytesAsync(scope.Primary, cancellationToken));
+        Assert.Equal(backupBytes, await File.ReadAllBytesAsync(scope.Backup, cancellationToken));
+        Assert.Empty(Directory.GetFiles(scope.Root, "*.corrupt.*"));
+        Assert.IsType<InvalidOperationException>(failure);
+    }
+
+    [Theory]
     [InlineData("{ broken")]
     [InlineData("{}")]
+    [InlineData("""{"schemaVersion":1,"revision":2,"settings":{"Value":15},"metadata":{}}""")]
     [InlineData("""{"schemaVersion":1,"revision":2,"settings":{"Value":"wrong-type"}}""")]
     [InlineData("""{"schemaVersion":1,"revision":2,"settings":{"Value":-1}}""")]
     public async Task Recovery_IsExplicitAndPreservesDamagedPrimaryAndCompatibleBackup(string corrupt)
@@ -297,6 +394,67 @@ public class WinFormsUserSettingsTests
     }
 
     [Fact]
+    public async Task DifferentModels_WithSameApplicationAndDirectory_KeepIndependentSettings()
+    {
+        using SettingsScope first = new();
+        using ServiceProvider secondProvider = new ServiceCollection()
+            .AddJsonUserSettings("stable-product", 1, SettingsJsonContext.Default.OtherSettingsModel,
+                () => new OtherSettingsModel { Caption = "default" }, options => options.StorageDirectory = first.Root)
+            .BuildServiceProvider();
+        var second = secondProvider.GetRequiredService<IUserSettingsService<OtherSettingsModel>>();
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        await (await first.Service.SaveAsync(new() { Value = 10 }, cancellationToken)).NotificationCompletion;
+
+        string? initialCaption;
+        UserSettingsCommit secondCommit;
+        using (FileStream held = new(first.Primary + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            initialCaption = (await second.LoadAsync(cancellationToken)).Caption;
+            secondCommit = await second.SaveAsync(new() { Caption = "saved" }, cancellationToken);
+            await secondCommit.NotificationCompletion;
+        }
+
+        Assert.Equal("default", initialCaption);
+        Assert.Equal(1, secondCommit.Revision);
+        Assert.Equal(10, (await first.Service.LoadAsync(cancellationToken)).Value);
+        Assert.Equal("saved", (await second.LoadAsync(cancellationToken)).Caption);
+    }
+
+    [Fact]
+    public void DefaultStorePath_DistinguishesClosedGenericModels()
+    {
+        string first = JsonUserSettingsOptions<List<SettingsModel>>.GetSettingsPath("stable-product");
+        string second = JsonUserSettingsOptions<List<OtherSettingsModel>>.GetSettingsPath("stable-product");
+
+        Assert.Equal(Path.GetDirectoryName(first), Path.GetDirectoryName(second));
+        Assert.NotEqual(first, second);
+    }
+
+    [Fact]
+    public async Task UnkeyedStore_IsPreservedUntilExplicitlyCopiedToItsModelPath()
+    {
+        using SettingsScope scope = new();
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        string legacy = Path.Combine(scope.Root, "settings.json");
+        const string Primary = """{"schemaVersion":1,"revision":6,"settings":{"Value":15}}""";
+        const string Backup = """{"schemaVersion":1,"revision":5,"settings":{"Value":10}}""";
+        await File.WriteAllTextAsync(legacy, Primary, cancellationToken);
+        await File.WriteAllTextAsync(legacy + ".bak", Backup, cancellationToken);
+
+        Assert.Equal(7, (await scope.Service.LoadAsync(cancellationToken)).Value);
+        Assert.False(File.Exists(scope.Primary));
+        Assert.False(File.Exists(scope.Backup));
+
+        File.Copy(legacy, scope.Primary);
+        File.Copy(legacy + ".bak", scope.Backup);
+        using SettingsScope reopened = new(scope.Root);
+        Assert.Equal(15, (await reopened.Service.LoadAsync(cancellationToken)).Value);
+        Assert.Equal(Backup, await File.ReadAllTextAsync(scope.Backup, cancellationToken));
+        Assert.Equal(Primary, await File.ReadAllTextAsync(legacy, cancellationToken));
+        Assert.Equal(Backup, await File.ReadAllTextAsync(legacy + ".bak", cancellationToken));
+    }
+
+    [Fact]
     public async Task ConcurrentInstances_CommitCompleteDocumentsUnderOneStoreLock()
     {
         using SettingsScope scope = new();
@@ -361,7 +519,7 @@ public class WinFormsUserSettingsTests
         private readonly ServiceProvider _provider;
         private readonly bool _ownsDirectory;
         internal string Root { get; }
-        internal string Primary => Path.Combine(Root, "settings.json");
+        internal string Primary => JsonUserSettingsOptions<SettingsModel>.GetSettingsPath("stable-product", Root);
         internal string Backup => Primary + ".bak";
         internal IUserSettingsService<SettingsModel> Service { get; }
 
@@ -407,9 +565,18 @@ public sealed class SettingsModel
 }
 
 /// <summary>
+///  Supplies a second model whose properties do not overlap the first model.
+/// </summary>
+public sealed class OtherSettingsModel
+{
+    public string? Caption { get; set; }
+}
+
+/// <summary>
 ///  Uses explicit source-generated metadata for settings without reflection-based serialization.
 /// </summary>
 [JsonSerializable(typeof(SettingsModel))]
+[JsonSerializable(typeof(OtherSettingsModel))]
 internal sealed partial class SettingsJsonContext : JsonSerializerContext
 {
 }

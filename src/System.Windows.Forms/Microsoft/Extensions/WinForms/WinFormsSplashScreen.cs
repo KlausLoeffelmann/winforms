@@ -58,7 +58,15 @@ internal sealed class WinFormsSplashLifetime(
     internal void WhenMinimumElapsed(Action ready)
     {
         _ready = ready;
-        CheckMinimum();
+        try
+        {
+            // Use the splash's own queue so its pending Shown callback runs before we can dispose it.
+            screen.BeginInvoke(CheckMinimum);
+        }
+        catch (Exception exception) when (!exception.IsCriticalException())
+        {
+            failure(exception);
+        }
     }
 
     private void CheckMinimum()

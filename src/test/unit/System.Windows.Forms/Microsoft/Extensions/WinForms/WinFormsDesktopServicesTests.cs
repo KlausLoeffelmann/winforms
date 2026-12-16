@@ -20,6 +20,80 @@ public class WinFormsDesktopServicesTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void Run_CompletedRunnerDoesNotRetainFeatureResources(bool componentManager)
+    {
+        using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
+        WinFormsApplication? runner = null;
+        WeakReference splashReference = new(null);
+        WeakReference networkReference = new(null);
+        WeakReference callbackReference = new(null);
+        WeakReference settingsReference = new(null);
+        RunOnSta(token =>
+        {
+            FakeNetwork source = new();
+            object callbackState = new();
+            int splashDisposals = 0;
+            int saves = 0;
+            networkReference.Target = source;
+            callbackReference.Target = callbackState;
+
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder()
+                .UseApplicationContext(() => new ApplicationContext())
+                .ConfigureApplicationFeatures(features =>
+                {
+                    features.SplashScreenFactory = () =>
+                    {
+                        TrackingSplash splash = new();
+                        splashReference.Target = splash;
+                        splash.Disposed += (_, _) => splashDisposals++;
+                        return splash;
+                    };
+                    features.MinimumSplashDisplayTime = TimeSpan.Zero;
+                    features.NetworkSource = source;
+                    features.NetworkAvailabilityChanged = static _ => { };
+                    features.Shutdown = (_, _) => GC.KeepAlive(callbackState);
+                    features.PrepareSettingsSave = _ =>
+                    {
+                        object snapshot = new();
+                        settingsReference.Target = snapshot;
+                        return async () =>
+                        {
+                            await Task.Yield();
+                            GC.KeepAlive(snapshot);
+                            saves++;
+                        };
+                    };
+                }).Build();
+            application.Lifetime.ApplicationStarted += static (_, _) =>
+                Post(() => _ = Application.ThreadContext.FromCurrent().ApplicationRunner!.StopAsync());
+            application.Run(token);
+
+            splashDisposals.Should().Be(1);
+            source.Adds.Should().Be(1);
+            source.Removes.Should().Be(1);
+            saves.Should().Be(1);
+            runner = application;
+        });
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        (string Name, WeakReference Reference)[] features =
+        [
+            ("splash form", splashReference),
+            ("network source", networkReference),
+            ("feature callback state", callbackReference),
+            ("settings snapshot", settingsReference)
+        ];
+        features.Where(static feature => feature.Reference.IsAlive)
+            .Select(static feature => feature.Name).Should().BeEmpty();
+        GC.KeepAlive(runner);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void Splash_MinimumGate_PumpsOwnerUiAndRejectsActivationUntilReady(bool componentManager)
     {
         using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
@@ -125,6 +199,41 @@ public class WinFormsDesktopServicesTests
 
             splash.DisposeCount.Should().Be(1);
             main.IsDisposed.Should().BeTrue();
+        });
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 1000)]
+    [InlineData(true, 1000)]
+    public void Splash_ElapsedMinimum_RaisesShownBeforeDisposalAndMainVisibility(bool componentManager, int minimumMilliseconds)
+    {
+        using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
+        RunOnSta(token =>
+        {
+            ControlledClock clock = new();
+            TimeSpan minimum = TimeSpan.FromMilliseconds(minimumMilliseconds);
+            TrackingSplash splash = new();
+            QuietForm main = new();
+            List<string> events = [];
+            splash.Shown += (_, _) => events.Add("Splash shown");
+            splash.Disposed += (_, _) => events.Add("Splash disposed");
+            main.Load += (_, _) => events.Add("Main load");
+            main.Shown += (_, _) => main.Close();
+            using WinFormsApplication app = WinFormsApplication.CreateBuilder().UseStartupForm(main)
+                .ConfigureApplicationFeatures(features =>
+                {
+                    features.SplashScreenFactory = () => splash;
+                    features.MinimumSplashDisplayTime = minimum;
+                    features.SplashTimeProvider = clock;
+                }).Build();
+            app.Lifetime.ApplicationStarted += (_, _) => clock.Advance(minimum);
+
+            app.Run(token);
+
+            events.Should().Equal("Splash shown", "Splash disposed", "Main load");
+            clock.TimerCreated.Should().BeFalse();
         });
     }
 
@@ -378,6 +487,74 @@ public class WinFormsDesktopServicesTests
             source.DisposeCount.Should().Be(0);
             Task.Run(source.RaiseLate, token).GetAwaiter().GetResult();
             values.Should().Equal(!initial, initial);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Network_CoalescesInvalidationsUntilModalHandlerReturns(bool componentManager)
+    {
+        using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
+        RunOnSta(token =>
+        {
+            FakeNetwork source = new();
+            using QuietForm main = new();
+            List<string> events = [];
+            int readsInModalLoop = 0;
+            using WinFormsApplication app = WinFormsApplication.CreateBuilder().UseStartupForm(main)
+                .ConfigureApplicationFeatures(features =>
+                {
+                    features.NetworkSource = source;
+                    features.NetworkAvailabilityChanged = available =>
+                    {
+                        if (!available)
+                        {
+                            events.Add("unavailable");
+                            if (events.Contains("handler returning"))
+                            {
+                                main.Close();
+                            }
+
+                            return;
+                        }
+
+                        events.Add("available");
+                        using QuietForm dialog = new();
+                        dialog.Shown += (_, _) => Post(() =>
+                        {
+                            source.Available = false;
+                            source.Raise();
+                            source.Available = true;
+                            source.Raise();
+                            source.Available = false;
+                            source.Raise();
+                            Post(() =>
+                            {
+                                readsInModalLoop = source.Reads;
+                                events.Add("modal checkpoint");
+                                dialog.Close();
+                            });
+                        });
+                        dialog.ShowDialog(main);
+                        events.Add("handler returning");
+                        if (events.Contains("unavailable"))
+                        {
+                            main.Close();
+                        }
+                    };
+                }).Build();
+            app.Lifetime.ApplicationStarted += (_, _) => Post(() =>
+            {
+                source.Available = true;
+                source.Raise();
+            });
+
+            app.Run(token);
+
+            events.Should().Equal("available", "modal checkpoint", "handler returning", "unavailable");
+            readsInModalLoop.Should().Be(2, "only the baseline and first invalidation should have been read");
+            source.Reads.Should().Be(3, "the burst should trigger just one follow-up read");
         });
     }
 
@@ -685,12 +862,21 @@ public class WinFormsDesktopServicesTests
         internal bool Available { get; set; }
         internal int Adds { get; private set; }
         internal int Removes { get; private set; }
+        internal int Reads { get; private set; }
         internal int DisposeCount { get; private set; }
         internal Exception? AddFailure { get; init; }
         internal Exception? ReadFailure { get; set; }
         internal Exception? RemoveFailure { get; init; }
         internal Action? OnSubscribe { get; set; }
-        public bool IsAvailable => ReadFailure is { } failure ? throw failure : Available;
+        public bool IsAvailable
+        {
+            get
+            {
+                Reads++;
+                return ReadFailure is { } failure ? throw failure : Available;
+            }
+        }
+
         public event NetworkAddressChangedEventHandler Changed
         {
             add

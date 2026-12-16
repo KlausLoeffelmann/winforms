@@ -17,6 +17,7 @@ The two hosted modes register the same services, use the same JSON settings impl
 payload, source-generated metadata, files, logging filters/provider, worker, and health check.
 Configuration uses the same standard providers and precedence, including application-name JSON
 files; the integrated mode exercises the actual desktop configuration extension.
+Both modes use the host-owned content-root file provider for JSON so host disposal closes its watchers.
 Only the integrated mode adds the coordination and health-diagnostics adapters being measured.
 This comparison does not claim that a new persistence algorithm outperforms legacy settings.
 
@@ -39,6 +40,7 @@ Failures terminate the process unsuccessfully; failed cycles are never discarded
   so that accumulated disk files do not masquerade as resource retention.
 - `logging`: 100 disabled and 100 enabled structured records through a cached `LoggerMessage`
   delegate. An explicitly buffered in-memory provider flushes at hosted stop, after UI disposal.
+  All 100 records must already be drained when the timed flush returns, before provider disposal.
   This is formatting/buffering/flush-call overhead, **not** file I/O, durability, arbitrary
   third-party provider behavior, or exception-adapter/terminating-exception performance.
 - `health`: one explicit offline health invocation with a real asynchronously disposed scoped
@@ -123,9 +125,10 @@ the timed lifetime but can perturb subsequent timings. Weak survival is evidence
 not by itself a proven leak or permission to omit a retaining root.
 
 Every successful lifetime also exclusively opens each owned file after host/provider disposal.
-This detects outstanding incompatible file ownership, but is **not** an enumeration of all file
-handles. `KernelHandles` is the total process handle count; it must not be labeled a file-handle
-count. Native resource trends and exclusive-open checks are complementary evidence.
+At warmed, periodic, and final checkpoints, the probe also exclusively opens the owned directory
+and its files before forcing collection. This detects incompatible open handles, including
+directory watchers, but is **not** an enumeration of all file or directory handles. `KernelHandles`
+is the total process handle count; it must not be labeled a file-handle count.
 
 ## Acceptance limits
 

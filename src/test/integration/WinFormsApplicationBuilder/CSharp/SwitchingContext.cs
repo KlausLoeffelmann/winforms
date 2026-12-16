@@ -1,7 +1,6 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Diagnostics;
 using System.Windows.Forms;
 
 namespace WinFormsApplicationBuilder.CSharp;
@@ -22,6 +21,6 @@ internal sealed class SwitchingContext : ApplicationContext
         MainForm = new MainForm("The old window is closed. Closing this window now ends the run.", "Close window", requestShutdown: null);
         MainForm.Show();
         previous.Close();
-        Debug.WriteLine("Context switched");
+        Console.WriteLine("Context switched");
     }
 }

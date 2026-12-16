@@ -1,6 +1,7 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -15,6 +16,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.WinForms;
+using Microsoft.Win32.SafeHandles;
 using WinFormsLifetimePerformance;
 
 namespace WinFormsInfrastructurePerformance;
@@ -22,8 +24,9 @@ namespace WinFormsInfrastructurePerformance;
 /// <summary>
 ///  Measures complete infrastructure lifetimes and aligned UI-free operations in isolated processes.
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
+    private const string SettingsApplicationId = "InfrastructureMeasurement";
     private const int CheckpointInterval = 25;
     private const int LogBatchSize = 100;
     private static readonly Action<ILogger, int, Exception?> s_logRecord =
@@ -126,7 +129,7 @@ internal static class Program
                     forms[index + 1], applications[index + 1], providers[index + 1], false);
             }
 
-            checkpoints.Add(Snapshot(process, 0, forms, applications, providers));
+            checkpoints.Add(Snapshot(process, 0, directory, forms, applications, providers));
             for (int index = 0; index < cycles; index++)
             {
                 int target = 1 + warmup + index;
@@ -134,7 +137,7 @@ internal static class Program
                     forms[target], applications[target], providers[target], false);
                 if ((index + 1) % CheckpointInterval == 0 || index + 1 == cycles)
                 {
-                    checkpoints.Add(Snapshot(process, index + 1, forms, applications, providers));
+                    checkpoints.Add(Snapshot(process, index + 1, directory, forms, applications, providers));
                 }
             }
 
@@ -281,24 +284,27 @@ internal static class Program
             result.WorkerStopped = state.WorkerStopped;
             result.FlushAfterUi = state.FlushAfterUi;
             result.FlushedRecords = state.FlushedRecords;
+            result.TimedFlushedRecords = state.TimedFlushedRecords;
             result.DisposedServices = state.DisposedServices;
             result.HealthScopeDisposals = state.HealthScopeDisposals;
             if ((health && (!state.WorkerStopped || state.HealthScopeDisposals != 1))
-                || (logging && (!state.FlushAfterUi || state.DisposedServices != 1 || state.FlushedRecords != LogBatchSize)))
+                || (logging && (!state.FlushAfterUi || state.DisposedServices != 1)))
             {
                 throw new InvalidOperationException("Hosted work or logging did not complete before provider disposal.");
             }
 
             if (logging)
             {
+                if (state.TimedFlushedRecords != LogBatchSize || state.FlushedRecords != LogBatchSize)
+                {
+                    throw new InvalidOperationException($"Expected {LogBatchSize} records in the timed flush; "
+                        + $"observed {state.TimedFlushedRecords} after flush and {state.FlushedRecords} after disposal.");
+                }
+
                 result.Operations.Add("ShutdownFlush", state.Flush);
             }
 
-            foreach (string file in Directory.GetFiles(directory))
-            {
-                using FileStream exclusive = new(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-                result.ReleasedFiles++;
-            }
+            result.ReleasedFiles = VerifyReleasedFiles(directory);
 
             formReference.Target = form;
             applicationReference.Target = application is not null ? application : host;
@@ -336,6 +342,10 @@ internal static class Program
                     .AddEnvironmentVariables()
                     .AddCommandLine(["--Desktop:Caption=command-line"]));
             }
+
+            // Bind the JSON sources to the provider the host disposes, rather than the builder's default.
+            builder.ConfigureAppConfiguration((context, config) =>
+                config.SetFileProvider(context.HostingEnvironment.ContentRootFileProvider));
         }
 
         builder.ConfigureHostConfiguration(config =>
@@ -352,7 +362,7 @@ internal static class Program
 
             if (settings)
             {
-                services.AddJsonUserSettings("InfrastructureMeasurement", 2,
+                services.AddJsonUserSettings(SettingsApplicationId, 2,
                     ProbeJsonContext.Default.ProbePreferences, () => new ProbePreferences(),
                     options =>
                     {
@@ -414,6 +424,7 @@ internal static class Program
 
         if (settings)
         {
+            string primary = JsonUserSettingsOptions<ProbePreferences>.GetSettingsPath(SettingsApplicationId, directory);
             var store = provider.GetRequiredService<IUserSettingsService<ProbePreferences>>();
             int notifications = 0;
             EventHandler<UserSettingsChangedEventArgs> changed = (_, _) => Interlocked.Increment(ref notifications);
@@ -432,7 +443,7 @@ internal static class Program
             }).ConfigureAwait(false));
             result.Operations.Add("FailureRecovery", await MeasureAsync(async () =>
             {
-                File.WriteAllText(Path.Combine(directory, "settings.json"), "{damaged");
+                File.WriteAllText(primary, "{damaged");
                 try
                 {
                     await store.LoadAsync().ConfigureAwait(false);
@@ -451,12 +462,12 @@ internal static class Program
             }).ConfigureAwait(false));
             result.Operations.Add("SettingsUpgrade", await MeasureAsync(async () =>
             {
-                File.WriteAllText(Path.Combine(directory, "settings.json"),
+                File.WriteAllText(primary,
                     """{"schemaVersion":1,"revision":1,"settings":{"Value":42}}""");
                 await CommitAsync(store.UpgradeAsync());
             }).ConfigureAwait(false));
             result.Operations.Add("SettingsReset", await MeasureAsync(() => CommitAsync(store.ResetAsync())).ConfigureAwait(false));
-            foreach (string file in Directory.GetFiles(directory, "settings.json.corrupt.*"))
+            foreach (string file in Directory.GetFiles(directory, Path.GetFileName(primary) + ".corrupt.*"))
             {
                 File.Delete(file);
             }
@@ -549,9 +560,12 @@ internal static class Program
         return new OperationMeasurement(milliseconds, bytes, operations);
     }
 
-    private static ResourceCheckpoint Snapshot(Process process, int completed, WeakReference[] forms,
+    private static ResourceCheckpoint Snapshot(Process process, int completed, string directory, WeakReference[] forms,
         WeakReference[] applications, WeakReference[] providers)
     {
+        // Check sharing before finalizers can hide a handle left open by a completed cycle.
+        VerifyReleasedDirectory(directory, completed);
+        int releasedFiles = VerifyReleasedFiles(directory);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
@@ -566,7 +580,38 @@ internal static class Program
         return new ResourceCheckpoint(completed, GC.GetTotalMemory(false), process.PrivateMemorySize64,
             process.WorkingSet64, count, process.HandleCount,
             NativeMethods.ReadGuiResources(process, false), NativeMethods.ReadGuiResources(process, true),
+            releasedFiles, ReleasedDirectory: true,
             forms.Count(reference => reference.IsAlive), applications.Count(reference => reference.IsAlive),
             providers.Count(reference => reference.IsAlive));
     }
+
+    private static int VerifyReleasedFiles(string directory)
+    {
+        string[] files = Directory.GetFiles(directory);
+        foreach (string file in files)
+        {
+            using FileStream exclusive = new(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        }
+
+        return files.Length;
+    }
+
+    private static void VerifyReleasedDirectory(string directory, int completed)
+    {
+        const uint FileListDirectory = 1;
+        const uint OpenExisting = 3;
+        const uint FileFlagBackupSemantics = 0x02000000;
+        using SafeFileHandle handle = CreateFile(directory, FileListDirectory, shareMode: 0, securityAttributes: 0,
+            OpenExisting, FileFlagBackupSemantics, templateFile: 0);
+        if (handle.IsInvalid)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            throw new InvalidOperationException($"Could not exclusively open the probe directory at checkpoint {completed}.",
+                new Win32Exception(error));
+        }
+    }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial SafeFileHandle CreateFile(string path, uint desiredAccess, uint shareMode,
+        nint securityAttributes, uint creationDisposition, uint flags, nint templateFile);
 }

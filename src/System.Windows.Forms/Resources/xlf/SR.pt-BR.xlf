@@ -11519,6 +11519,16 @@ O rastreamento de pilha em que a operação ilegal ocorreu foi:
         <target state="new">This Windows Forms application builder has already been built.</target>
         <note />
       </trans-unit>
+      <trans-unit id="WinFormsApplication_ConfigurationAlreadySelected">
+        <source>A configuration builder has already been selected for this Windows Forms application.</source>
+        <target state="translated">Um construtor de configuração já foi selecionado para este aplicativo Windows Forms.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="WinFormsApplication_ConfigurationRequiresHost">
+        <source>Configuration sources and properties require a host. Select an unbuilt host builder with UseHost before building the application.</source>
+        <target state="translated">As fontes e as propriedades de configuração exigem um host. Antes de compilar o aplicativo, selecione com UseHost um construtor de host que ainda não foi compilado.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="WinFormsApplication_DesignTimeServices">
         <source>Runtime service activation cannot be used for design-time components.</source>
         <target state="new">Runtime service activation cannot be used for design-time components.</target>
@@ -11527,6 +11537,11 @@ O rastreamento de pilha em que a operação ilegal ocorreu foi:
       <trans-unit id="WinFormsApplication_FeaturesAlreadyConfigured">
         <source>Application features have already been configured for this builder.</source>
         <target state="new">Application features have already been configured for this builder.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="WinFormsApplication_HighDpiConfigurationFailed">
+        <source>The requested process DPI awareness could not be set. Configure DPI only once, before creating UI, and check the application manifest.</source>
+        <target state="new">The requested process DPI awareness could not be set. Configure DPI only once, before creating UI, and check the application manifest.</target>
         <note />
       </trans-unit>
       <trans-unit id="WinFormsApplication_HostAlreadySelected">
@@ -11559,6 +11574,11 @@ O rastreamento de pilha em que a operação ilegal ocorreu foi:
         <target state="new">The runtime service startup factory requires a host. Select a host builder with UseHost before building the application.</target>
         <note />
       </trans-unit>
+      <trans-unit id="WinFormsApplication_ServiceRegistrationRequiresHost">
+        <source>Service registrations require a host. Select an unbuilt host builder with UseHost before building the application.</source>
+        <target state="new">Service registrations require a host. Select an unbuilt host builder with UseHost before building the application.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="WinFormsApplication_SingleInstanceAlreadyClaimed">
         <source>The single-instance primary lease has already been selected, transferred, or stopped.</source>
         <target state="new">The single-instance primary lease has already been selected, transferred, or stopped.</target>
@@ -11579,6 +11599,11 @@ O rastreamento de pilha em que a operação ilegal ocorreu foi:
         <target state="new">A startup form or application context has already been selected.</target>
         <note />
       </trans-unit>
+      <trans-unit id="WinFormsApplication_StartupConfigurationTooLate">
+        <source>Configure application startup defaults before creating windows and select a deferred startup Form or application context factory.</source>
+        <target state="new">Configure application startup defaults before creating windows and select a deferred startup Form or application context factory.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="WinFormsApplication_SynchronizationContextUnavailable">
         <source>The Windows Forms application requires automatic synchronization-context installation and either a default context or a usable WindowsFormsSynchronizationContext owned by the current thread.</source>
         <target state="new">The Windows Forms application requires automatic synchronization-context installation and either a default context or a usable WindowsFormsSynchronizationContext owned by the current thread.</target>
@@ -11597,6 +11622,11 @@ O rastreamento de pilha em que a operação ilegal ocorreu foi:
       <trans-unit id="WinFormsApplication_UiInitializationRegistration">
         <source>One UI initialization and cleanup pair may be registered during startup activation, the started notification, or UI dispatch, before stopping, using a standard application context without a modal, MDI, or owned main form.</source>
         <target state="new">One UI initialization and cleanup pair may be registered during startup activation, the started notification, or UI dispatch, before stopping, using a standard application context without a modal, MDI, or owned main form.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="WinFormsApplication_UiScopeUnavailable">
+        <source>The UI scope is not available. Select UseScopedStartupForm or UseScopedApplicationContext and wait for scoped startup activation before creating UI.</source>
+        <target state="new">The UI scope is not available. Select UseScopedStartupForm or UseScopedApplicationContext and wait for scoped startup activation before creating UI.</target>
         <note />
       </trans-unit>
       <trans-unit id="WinFormsApplication_UiShutdownInterrupted">
@@ -11620,8 +11650,8 @@ O rastreamento de pilha em que a operação ilegal ocorreu foi:
         <note />
       </trans-unit>
       <trans-unit id="WinFormsApplication_UnsupportedHostBuilder">
-        <source>The host builder must preserve the registered Windows Forms host adapter and provide one singleton IHost factory.</source>
-        <target state="new">The host builder must preserve the registered Windows Forms host adapter and provide one singleton IHost factory.</target>
+        <source>The host builder must preserve the registered Windows Forms host and lifetime adapters and provide one singleton IHost factory.</source>
+        <target state="new">The host builder must preserve the registered Windows Forms host and lifetime adapters and provide one singleton IHost factory.</target>
         <note />
       </trans-unit>
       <trans-unit id="WinFormsApplication_WrongThread">

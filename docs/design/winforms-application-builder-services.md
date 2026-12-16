@@ -57,15 +57,50 @@ on `IHostBuilder`, `IServiceCollection`, `IConfigurationBuilder`, and `ILoggingB
 stream. Exact names, signatures, assembly placement, and provider-package dependencies need review
 in the relevant implementation issue. Third-party providers must not need WinForms internals.
 
-`HostApplicationBuilder`/`IHostApplicationBuilder` offer a useful property-based configuration
+The service-registration prototype now exposes `WinFormsApplicationBuilder.Services` as a deferred
+`IServiceCollection`. Build appends its descriptors after the selected `IHostBuilder`'s service
+configuration, preserving the existing host-factory adapter, provider factory, and shutdown barrier.
+Nonempty registrations require an explicit `UseHost`; reading an empty collection preserves hostless
+behavior. Registrations become read-only when Build consumes the builder. The coordinated application
+is available through DI as `WinFormsApplication`, without transferring its disposal ownership to DI.
+The optional package adds `AddWinFormsUserSettingsService<T>` over the existing typed JSON service
+and `AddWinFormsExceptionService` over the existing explicit exception policy and diagnostic fallback.
+Public `UseScopedStartupForm`/`UseScopedApplicationContext` factory paths and `WinFormsUiScope`/
+`WinFormsFormScope` expose the existing synchronous lifetime coordinator without changing
+parameterless startup. `WinFormsApplication.UiScope` borrows that coordinator during active scoped
+execution. `AddWinFormsDialogs` registers a replaceable `IWinFormsDialogService`; every dialog uses
+the same tracked tree with a distinct service scope and optional explicit form-scope owner.
+These API additions are prototypes under dotnet/winforms#14082 and remain subject to review.
+
+`HostApplicationBuilder`/`IHostApplicationBuilder` offer the broader property-based configuration
 experience, but `HostApplicationBuilder` does not publicly implement `IHostBuilder`; its adapter is
 internal in the inspected Hosting source. Do not use reflection to obtain it, accept an already-built
-host that bypasses coordination, or build a second provider to expose those properties. A future
-property-based WinForms builder must first reconcile the existing host-factory/barrier integration
-with the lifetime owners and be separately API-reviewed. It is not required for initial provider
-integration.
+host that bypasses coordination, or build a second provider. The core builder now exposes a local
+`Properties` dictionary for extension coordination, independently of hosting. The optional package
+now supplies the `Logging` C# 14 extension property and VB-compatible `ConfigureLogging` callback,
+both backed by the existing staged service collection. This does not add `ILoggingBuilder` or a full
+logging dependency to the WinForms framework.
+
+The optional `Configuration` C# 14 property and `ConfigureConfiguration` callback similarly stage
+standard provider definitions, not a live configuration root. The abstraction-only core
+`UseConfiguration(IConfigurationBuilder)` seam snapshots sources and metadata at Build and appends
+them after the supplied host's application configuration, before its service callbacks. The host
+builds/owns the sole effective root. Empty recipe access preserves hostless behavior; nonempty
+sources or properties require `UseHost`. This adds no full configuration implementation to WinForms.
+Effective values come from the host after Build; host identity must still be configured on
+`IHostBuilder`. Retained recipes retain standard mutability, but later edits do not update a built
+root. `Sources.Clear()` affects staged sources only, and staged providers can intentionally override
+the host's command-line configuration. See the package readme for the C#/VB usage and ownership contract.
 
 ## Ownership and extension boundaries
+
+`WinFormsApplicationBuilder.Properties` is a builder-local `IDictionary<object, object>`. Entries
+are not merged with `IHostBuilder.Properties` or `HostBuilderContext.Properties`, do not select
+hosting, and are not configuration or DI registrations. Prefer private shared object keys.
+Values are borrowed and never automatically disposed. The property enforces owning-thread/pre-Build
+access; retained dictionaries preserve standard mutability after consumption but cannot reconfigure
+a built application. The bag is neither thread-safe nor transactional and remains a prototype
+pending API review.
 
 - **Configuration:** Generic Host owns its configuration root, providers, reload registrations, and
   disposal. WinForms supplies explicit desktop defaults where selected, not a second root. Consumers
@@ -106,6 +141,20 @@ integration.
   builder shape or add suspend/resume behavior here.
 
 ## Configuration and environment
+
+The optional `Environment` C# 14 extension property and C#/VB `ConfigureEnvironment` callback expose
+nullable `WinFormsApplicationEnvironmentOptions` overrides for environment name, application name,
+and content-root path. Null inherits the supplied host; this is not a live `IHostEnvironment`
+preview. Empty access preserves hostless behavior. Explicit values require `UseHost` and are applied
+through the abstraction-only `UseHostConfiguration` seam after the supplied host's host configuration,
+before environment creation and application providers. They intentionally outrank host command-line
+settings; leave values null to retain the host's precedence.
+
+The host constructs/owns the sole effective environment and content-root file provider. Resolve that
+environment through host DI after Build. Application configuration reload cannot reselect it.
+Options enforce owning-thread/pre-Build access even through retained references; callbacks preserve
+prior valid edits on failure. Explicit external host-configuration recipes and Environment options
+are alternative selections, while application configuration remains an independent phase.
 
 ### Construction and desktop defaults
 
@@ -247,6 +296,20 @@ Reuse standard `ILogger<T>`, `ILoggerFactory`, filters, structured templates, sc
 extensions. Debug and Console providers are supported through ordinary registration. File logging
 uses an established provider with application-selected path, permissions, rotation, retention, and
 failure policy; do not invent a WinForms file logger or assume the installation directory is writable.
+
+The optional builder logging prototype supplies `builder.Logging` through a C# 14 extension property
+and `ConfigureLogging(Action<ILoggingBuilder>)` for both languages. These share the existing
+`builder.Services` collection. Reading Logging alone neither registers logging infrastructure nor
+creates providers; the selected Generic Host supplies logging services and any chosen logger factory.
+`UseWinFormsLogging` selects the standard Debug provider without changing filters, clearing other
+providers, or enabling exception collection. Explicit configuration binding, reload, structured scopes,
+and third-party destinations retain Microsoft.Extensions.Logging semantics.
+
+The existing service-composition boundary is deliberate: WinForms registrations are appended to the
+supplied host. `ClearProviders` on the WinForms builder therefore affects only staged WinForms
+registrations, not providers already selected by that host. Clear host defaults on `IHostBuilder`
+itself, and configure each provider in one location to avoid duplicates across the two collections.
+No custom timestamp formatter, file/rotation implementation, or universal async flush is added.
 
 An application explicitly selecting `Host.CreateDefaultBuilder` also selects its standard providers:
 Console, Debug, EventSource, and Windows EventLog in the inspected version. They are not all

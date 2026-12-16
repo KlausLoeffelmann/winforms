@@ -27,6 +27,13 @@ public partial class ScopeForm : Form
     internal SessionControl SessionView => sessionView!;
     internal SessionComponent SessionWorker => sessionWorker!;
 
+    internal void ReportAppliedTheme()
+    {
+        Console.WriteLine($"High Contrast: {SystemInformation.HighContrast}");
+        Console.WriteLine(
+            $"Applied theme: color={Application.ColorMode}; dark={Application.IsDarkModeEnabled}; styles={EffectiveVisualStylesMode}");
+    }
+
     internal void VerifyAssignment()
     {
         if (Session is null || !ReferenceEquals(Session, SessionView.Session)

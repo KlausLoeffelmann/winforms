@@ -30,6 +30,25 @@ flush is promised. The outer caller-owned diagnostics factory outlives `Run`; th
 disposed and `DiagnosticCompletion` joined before that factory is disposed. Hosted logging is owned
 by the host. A provider failure is reported independently to stderr.
 
+The C# entry point selects Debug logging through the optional C# 14 `builder.Logging` extension
+property and `UseWinFormsLogging()`. The VB entry point uses `builder.ConfigureLogging(...)` over
+the same service collection. Both retain the explicit health-category filter and the caller-owned
+factory used to report failures after `Run`; neither adds exception subscriptions or file logging
+through provider configuration.
+
+The C# entry point also stages an optional `sample-overrides.json` using `builder.Configuration`.
+VB uses `builder.ConfigureConfiguration(...)` for the same provider. This recipe is appended after
+the host's defaults and loaded by that host before service registration. If deployed, this explicit
+override file has higher precedence than the host's command-line provider. It uses the executable
+content root and disables automatic watchers. The sample's existing Reload operation reloads the
+effective host root, including this provider; no second configuration root is constructed.
+
+Both entry points explicitly stage their own assembly name as the host application name: C# uses
+`builder.Environment.ApplicationName`, while VB uses `ConfigureEnvironment(...)`. Environment name
+and content root remain unset so the selected host's desktop defaults, environment variables, and
+command-line settings retain control. The options are deferred overrides, not a live hosting
+environment; the shared session consumes the actual `IHostEnvironment` through host DI.
+
 ## Configuration and preferences
 
 - `appsettings.json` supplies the caption, bounded worker interval, and explicit offline mode.
@@ -46,7 +65,11 @@ by the host. A provider failure is reported independently to stderr.
   Explicitly enabling watchers adopts the standard provider/callback error contract.
 - Both languages deliberately share the stable identity `ApplicationBuilderInfrastructureSample`.
   The default primary is
-  `%LOCALAPPDATA%\WinForms\ApplicationBuilderInfrastructureSample\settings.json`.
+  `%LOCALAPPDATA%\WinForms\ApplicationBuilderInfrastructureSample\settings.<model-key>.json`.
+  Both front ends use the same `SamplePreferences` type. To resolve the path (including for
+  an isolated directory), use `JsonUserSettingsOptions<SamplePreferences>.GetSettingsPath`.
+  For earlier unkeyed sample files, follow the
+  [explicit migration instructions](../../../Microsoft.Extensions.WinForms.Hosting/src/PACKAGE.md#typed-user-settings-prototype-dotnetwinforms14958).
   Deployment moves do not change this identity. The value is not a secret and this is not encrypted
   credential storage. No write permission in the installation directory is needed for preferences.
 - For disposable experiments, pass `--Sample:StorageDirectory=C:\absolute\isolated\directory`.
@@ -57,16 +80,16 @@ by the host. A provider failure is reported independently to stderr.
 
 1. **Load / Save**: start with defaults (value 7), choose another nonnegative integer, save, close,
    reopen, and load it in either language. The previous complete committed document becomes
-   `settings.json.bak`; notifications complete before a successful operation is displayed.
+   the primary path plus `.bak`; notifications complete before a successful operation is displayed.
    **Reset** explicitly commits defaults; it does not bypass a malformed or incompatible primary.
 2. **Upgrade**: in isolated storage with the application stopped, seed
-   `{"schemaVersion":1,"revision":1,"settings":{"Value":42}}` as `settings.json`.
+   `{"schemaVersion":1,"revision":1,"settings":{"Value":42}}` at the model-specific primary path.
    Load reports that explicit maintenance is required; Upgrade commits schema 2 preserving 42.
    This sample's schema-1 migration preserves the existing payload; it is not an implicit import
    from legacy ApplicationSettingsBase. A future schema is rejected without overwriting it.
 3. **Recover**: save twice to create a valid backup, stop, and damage the isolated primary JSON.
    Load and Save must report failure without silently using the backup. Recover explicitly restores
-   the compatible backup and retains the damaged primary as `settings.json.corrupt.<id>`.
+   the compatible backup and retains the damaged primary at the primary path plus `.corrupt.<id>`.
    A missing/invalid backup is an error; a valid or newer primary is not replaced.
 4. **Health**: offline mode reports Degraded without blocking startup or local editing/settings.
    Set `Sample:Offline` false and Reload: the next report is Healthy. This is a deterministic local
@@ -78,8 +101,9 @@ by the host. A provider failure is reported independently to stderr.
    instead requests host stop and produces an unsuccessful final result; there is no blanket
    continue-on-error policy or suppression of unobserved/terminating CLR failures.
 6. **Wait**, then **Close / cancel pending**: the background-only demonstration waits indefinitely
-   until cancellation. Closing defers UI close, stops accepting work, cancels and joins the accepted
-   task, then posts close. Repeated close requests cannot start duplicate drains.
+   until cancellation. A user-initiated close defers UI close, stops accepting work, cancels and joins
+   the accepted task, then posts close. Repeated close requests cannot start duplicate drains.
+   Windows session shutdown is not deferred by the form.
 7. **Wait**, then **Host stop**: host-initiated stop can release the UI before service stop. The
    operation still cancels and joins in the hosted owner's `StopAsync` before provider disposal.
    **Worker failure** throws from the real BackgroundService; the standard StopHost policy stops
@@ -104,11 +128,12 @@ $env:DOTNET_ROOT = Join-Path $PWD '.dotnet'
   --progress off --report-trx --results-directory "$PWD\artifacts\TestResults\InfrastructureSamples"
 ```
 
-Sixteen process cases cover both languages: service composition/configuration precedence, environment
+Twenty process cases cover both languages: service composition/configuration precedence, environment
 JSON loaded from the executable directory rather than the working directory, settings
 save/load and backup, explicit schema upgrade and corruption recovery/reset, offline diagnostics,
 an asynchronously dispatched UI exception, normal close with pending work, host stop with pending
-work, real worker failure, and eager invalid options. Each uses an isolated absolute storage folder
+work, real worker failure, eager invalid options, and simulated Windows shutdown and logoff
+messages sent only to the sample window. Each uses an isolated absolute storage folder
 and an unrelated working directory. Successful shutdown checks worker completion and owner drain
 before exactly-once session disposal; settings assertions inspect the persisted JSON, not only exit
 codes. Expected failures assert unsuccessful exits or explicit operation errors. A 60-second
@@ -157,8 +182,12 @@ environments have all been tested.
   override. Save distinct values, restart, and verify independent profile state. Two temporary
   directories under one identity are not multi-user evidence. Two processes of the same identity
   share the store and must preserve valid complete documents under the existing lock contract.
-- **Terminal Services**: run in a real remote session, record the reported session flag, disconnect/
-  reconnect while work is pending, then close and verify cancellation/drain and persisted state.
+- **Windows logoff**: in a dedicated test session, start **Wait** and sign out without first closing
+  the sample. Verify Windows does not report the sample as blocking sign-out. Sign in again and
+  verify the last committed settings still load. Repeat for both languages.
+- **Terminal Services**: run each sample in a real remote session, record the reported session flag,
+  and disconnect without signing out while **Wait** is pending. Reconnect to the same session and
+  verify the sample is still running, then close it and verify cancellation/drain and persisted state.
   Shared user identity across simultaneous sessions is not automatically isolated by the stable
   application ID; roaming/redirected-profile semantics need their own policy.
 - **Offline**: first use the deterministic offline diagnostic. Separately disable actual remote

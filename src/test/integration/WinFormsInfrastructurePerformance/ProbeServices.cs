@@ -16,6 +16,7 @@ internal sealed class CycleState
     public bool WorkerStopped { get; set; }
     public bool FlushAfterUi { get; set; }
     public int FlushedRecords { get; set; }
+    public int TimedFlushedRecords { get; set; }
     public int DisposedServices { get; set; }
     public int HealthScopeDisposals;
     public OperationMeasurement Flush { get; set; } = new(0, 0);
@@ -85,6 +86,7 @@ internal sealed class ProbeFlushService(BufferedProbeLogger logger, CycleState s
 
         state.FlushAfterUi = true;
         state.Flush = Program.Measure(logger.Flush);
+        state.TimedFlushedRecords = state.FlushedRecords;
 
         return Task.CompletedTask;
     }

@@ -19,6 +19,6 @@ Friend NotInheritable Class SwitchingContext
             "The old window is closed. Closing this window now ends the run.", "Close window", requestShutdown:=Nothing)
         MainForm.Show()
         previous.Close()
-        Debug.WriteLine("Context switched")
+        Console.WriteLine("Context switched")
     End Sub
 End Class

@@ -64,7 +64,7 @@ approval before publishing. "Project" describes the template-engine type, not a 
 | Layered enterprise composition | Focused sample, potentially multi-project | C#, VB frontends where applicable | Service layer, validated configuration, logging, and lifetime. Shared C# infrastructure is disclosed, not described as an all-VB application. | dotnet/winforms#14968 |
 | System tray / `ApplicationContext` | Focused sample | C#, VB entry points | Explicit context/NotifyIcon ownership, exit command, and host-origin stop; no hidden main-Form lifetime assumption. | dotnet/winforms#14968 |
 | Backend/background integration | Focused sample | C#, VB entry points | Optional service/backend work, cancellation, diagnostics, and configuration. Default sample execution must not require cloud credentials. | dotnet/winforms#14968 |
-| VB host with Blazor UI | Composition sample/guide, not a VB Razor template | VB host + C# Razor class library | Explicit mixed-language boundary and shared host; subject to the same Hybrid cleanup gate. No claim of VB Razor compilation. | Hybrid/adoption sample owners |
+| VB host with Blazor UI | Source-only [scaffold](../../pkg/Microsoft.Dotnet.WinForms.ProjectTemplates/scaffolds/WinFormsApplicationBuilder-Hybrid-VisualBasic), gated | VB host + C# Razor class library | Explicit mixed-language boundary and shared host; subject to the same Hybrid cleanup gate. No claim of VB Razor compilation. | Hybrid/adoption sample owners |
 | Advanced settings, health checks, file logging, deployment | Documentation and focused samples | As applicable, with language limitations stated | Schema migrations, explicit checks, provider selection, offline deployment, and enterprise policy. No option-per-provider template explosion. | Services/adoption owners |
 
 No separate solution template is required initially. Visual Studio can create its normal solution
@@ -73,6 +73,10 @@ adoption samples can check in a solution without becoming a maintained `dotnet n
 No new item templates are required; existing Visual Studio item-template ownership remains separate.
 
 ### Language and Designer contract
+
+The language parity requirement applies to the basic `winforms-builder` templates, not Blazor
+Hybrid. The C# scaffold and the mixed-language VB host scaffold are both source-only and
+disabled. Neither is an installable template, and Razor components compile as C# in both.
 
 Basic C# and VB projects must have equivalent observable startup, configuration precedence,
 settings behavior, logging, shutdown, and supported deployment modes. Equivalent does not mean
@@ -487,15 +491,18 @@ dispatch and the host provider alive through successful asynchronous cleanup and
 failures. Any required foundation API change must be reviewed separately rather than hidden in
 template-generated code.
 
-A source-only [C# Hybrid scaffold](../../pkg/Microsoft.Dotnet.WinForms.ProjectTemplates/scaffolds/WinFormsApplicationBuilder-Hybrid-CSharp)
-now stages the project, host composition, native shell, Razor component, and local content.
-It is outside the package's `content` glob and has `template.pending.json`, not discoverable
-template metadata. Both application creation and runtime Form creation reject activation before
-creating a host or WebView. The pinned preview package in that isolated draft is a compile-time
+The source-only [C# Hybrid scaffold](../../pkg/Microsoft.Dotnet.WinForms.ProjectTemplates/scaffolds/WinFormsApplicationBuilder-Hybrid-CSharp)
+stages the host, native shell, Razor component, and local content in one project. The
+[VB Hybrid scaffold](../../pkg/Microsoft.Dotnet.WinForms.ProjectTemplates/scaffolds/WinFormsApplicationBuilder-Hybrid-VisualBasic)
+keeps the host and Form in VB and compiles the Razor component in a separate C# class library.
+Both are outside the package's `content` glob. The C# scaffold has a non-discoverable
+`template.pending.json`; the VB scaffold has no template metadata. In both scaffolds,
+application creation and runtime Form creation reject activation before creating a host or
+WebView. The pinned preview WebView package is a compile-time
 candidate only, not a shipping selection or proof of browser compatibility. The runtime activation
 code is unfinished: constructor-time WebView creation must be replaced with the approved paired
 initialization/awaitable-cleanup protocol before either gate is removed. No internal framework
-API is called from the scaffold, and no new public API or template-owned lifetime engine is added.
+API is called from either scaffold, and no new public API or template-owned lifetime engine is added.
 The [local scaffold validation](../../pkg/Microsoft.Dotnet.WinForms.ProjectTemplates/tests/README.md#gated-hybrid-scaffold)
 checks compilation using the external prototype harness, both activation gates, native-only
 parameterless Form construction, and actual package/discovery isolation. It is not a real

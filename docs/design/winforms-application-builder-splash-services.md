@@ -37,6 +37,7 @@ Configure builder -> Build (freeze feature options, snapshot selected assembly m
              -> enter ONE existing root message loop
                   no splash / exact suppression -> normal root visibility
                   selected splash:
+                    dispatch pending splash Shown before the first minimum check
                     minimum already elapsed / zero -> release splash -> show main
                     otherwise -> one-shot timer posts an owner-dispatcher check
                                  root loop remains responsive
@@ -68,7 +69,8 @@ Configure builder -> Build (freeze feature options, snapshot selected assembly m
   Negative durations, durations above the timer's supported maximum, and a null clock are rejected.
 - Exact ordinal `/nosplash` or `-nosplash` tokens skip acquisition, leaving the original tokens
   untouched. `/NOSPLASH` does not suppress. Zero duration still selects a splash, but does not
-  allocate a timer or impose an artificial delay.
+  allocate a timer or impose an artificial delay. Normal startup dispatches the splash's pending
+  `Shown` event before checking the minimum and disposing the splash; this does not guarantee paint.
 - The epoch is successful `Form.Show()` return (visible acknowledgement), **not factory entry,
   first paint, or physical screen presentation**. The gate ends before splash disposal/main
   visibility. It counts elapsed monotonic time, including synchronous root construction. Scheduling
