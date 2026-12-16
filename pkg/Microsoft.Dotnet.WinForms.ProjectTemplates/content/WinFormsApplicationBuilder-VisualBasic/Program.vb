@@ -14,9 +14,15 @@ Friend Module Program
     Friend Sub Main()
         Dim builder As WinFormsApplicationBuilder = WinFormsApplication.CreateBuilder().UseHost(New HostBuilder())
 
+#If (UseUserSettings) Then
         builder.Services.AddWinFormsUserSettingsService()
+#End If
+#If (UseExceptionService) Then
         builder.Services.AddWinFormsExceptionService()
+#End If
+#If (UseLogging) Then
         builder.ConfigureLogging(Sub(logging) logging.UseWinFormsLogging())
+#End If
 
         builder.UseStartupForm(Of Form1)().
             UseHighDpiMode(HighDpiMode.SystemAware).

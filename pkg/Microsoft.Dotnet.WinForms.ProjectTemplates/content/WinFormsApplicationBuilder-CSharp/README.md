@@ -10,8 +10,8 @@ the in-development builder APIs in the WindowsDesktop reference pack/runtime.
 Obtain matching approved framework/reference/runtime packs and the hosting package before restore,
 build, run, or publish. Do not copy repository DLLs or development-only framework overrides into
 this application to make it appear generally supported. A successful project-creation message is
-not proof that prerequisites were restored. Older target frameworks are not supported by this
-prototype. Shipping package/API/SDK approval is still required.
+not proof that prerequisites were restored. This prototype does not support other target frameworks.
+Shipping package/API/SDK approval is still required.
 
 ## Startup and ownership
 

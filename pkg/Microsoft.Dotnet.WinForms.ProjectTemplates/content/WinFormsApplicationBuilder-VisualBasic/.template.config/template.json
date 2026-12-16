@@ -1,10 +1,10 @@
 {
   "$schema": "http://json.schemastore.org/template",
   "author": "Microsoft",
-  "classifications": [ "Common", "WinForms", "Application Builder", "Preview" ],
+  "classifications": ["Windows", "Application Builder", "Preview" ],
   "name": "Windows Forms App (Application Builder)",
   "generatorVersions": "[1.0.0.0-*)",
-  "description": "A prototype Application Builder app. Requires matching in-development .NET 12 WindowsDesktop APIs and Microsoft.Extensions.WinForms.Hosting.",
+  "description": "A project template for creating a .NET Windows Forms (Winforms) Builder App.",
   "groupIdentity": "Microsoft.Common.WinForms.ApplicationBuilder",
   "precedence": "12000",
   "identity": "Microsoft.Common.WinForms.ApplicationBuilder.VisualBasic.12.0",
@@ -27,6 +27,79 @@
       "defaultValue": "net12.0",
       "replaces": "FrameworkParameter",
       "displayName": "Framework"
+    },
+    "UseUserSettings": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Register the WinForms user settings service.",
+      "defaultValue": true,
+      "displayName": "Use user settings"
+    },
+    "UseExceptionService": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Register the WinForms exception service.",
+      "defaultValue": true,
+      "displayName": "Use exception service"
+    },
+    "UseLogging": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Register WinForms logging.",
+      "defaultValue": true,
+      "displayName": "Use logging"
+    },
+    "DarkMode": {
+      "type": "parameter",
+      "datatype": "choice",
+      "description": "Select the application color mode.",
+      "choices": [
+        { "choice": "SystemColorMode.System", "description": "System" },
+        { "choice": "SystemColorMode.Classic", "description": "Classic" },
+        { "choice": "SystemColorMode.Dark", "description": "Dark" }
+      ],
+      "defaultValue": "SystemColorMode.System",
+      "replaces": "SystemColorMode.System",
+      "displayName": "Dark mode"
+    },
+    "HighDpi": {
+      "type": "parameter",
+      "datatype": "choice",
+      "description": "Select the high DPI behavior.",
+      "choices": [
+        { "choice": "HighDpiMode.SystemAware", "description": "System aware" },
+        { "choice": "HighDpiMode.PerMonitorV2", "description": "Per-monitor V2" },
+        { "choice": "HighDpiMode.DpiUnaware", "description": "DPI unaware" }
+      ],
+      "defaultValue": "HighDpiMode.SystemAware",
+      "replaces": "HighDpiMode.SystemAware",
+      "displayName": "High DPI"
+    },
+    "FormReveal": {
+      "type": "parameter",
+      "datatype": "choice",
+      "description": "Select how the first form is revealed.",
+      "choices": [
+        { "choice": "FormRevealMode.Deferred", "description": "Deferred" },
+        { "choice": "FormRevealMode.Classic", "description": "Classic" }
+      ],
+      "defaultValue": "FormRevealMode.Deferred",
+      "replaces": "FormRevealMode.Deferred",
+      "displayName": "Form reveal"
+    },
+    "VisualStyles": {
+      "type": "parameter",
+      "datatype": "choice",
+      "description": "Select the WinForms visual styles mode.",
+      "choices": [
+        { "choice": "VisualStylesMode.Net11", "description": ".NET 11" },
+        { "choice": "VisualStylesMode.Classic", "description": "Classic" },
+        { "choice": "VisualStylesMode.Disabled", "description": "Disabled" },
+        { "choice": "VisualStylesMode.Latest", "description": "Latest" }
+      ],
+      "defaultValue": "VisualStylesMode.Net11",
+      "replaces": "VisualStylesMode.Net11",
+      "displayName": "Visual styles"
     },
     "HostIdentifier": {
       "type": "bind",

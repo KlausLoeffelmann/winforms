@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
     <OutputType>WinExe</OutputType>
     <TargetFramework>FrameworkParameter-windows</TargetFramework>
     <RootNamespace>Company.WinFormsBuilderApp1</RootNamespace>

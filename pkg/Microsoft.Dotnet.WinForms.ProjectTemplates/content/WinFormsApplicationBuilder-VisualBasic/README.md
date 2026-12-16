@@ -10,8 +10,8 @@ the in-development builder APIs in the WindowsDesktop reference pack/runtime.
 Obtain matching approved framework/reference/runtime packs and the hosting package before restore,
 build, run, or publish. Do not copy repository DLLs or development-only framework overrides into
 this application to make it appear generally supported. A successful project-creation message is
-not proof that prerequisites were restored. Older target frameworks are not supported by this
-prototype. Shipping package/API/SDK approval is still required.
+not proof that prerequisites were restored. This prototype does not support other target frameworks.
+Shipping package/API/SDK approval is still required.
 
 ## Startup and ownership
 
@@ -62,7 +62,7 @@ or `dotnet restore`, `dotnet build`, `dotnet run`, and `dotnet publish`.
 For example, framework-dependent publishing uses
 `dotnet publish -c Release -r win-x64 --self-contained false`; self-contained publishing uses
 `dotnet publish -c Release -r win-x64 --self-contained true` and requires matching runtime packs.
-This reflection-based VB prototype makes no trimming, single-file, or NativeAOT support claim.
+This VB prototype makes no trimming, single-file, or NativeAOT support claim.
 
 Generated files are application-owned. Updating the installed template affects future projects,
 not this source or its package references. Review package/SDK changes and migration diffs explicitly;

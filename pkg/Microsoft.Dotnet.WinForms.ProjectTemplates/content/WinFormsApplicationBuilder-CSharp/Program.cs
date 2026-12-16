@@ -16,9 +16,15 @@ internal static class Program
     {
         WinFormsApplicationBuilder builder = WinFormsApplication.CreateBuilder().UseHost(new HostBuilder());
 
+#if (UseUserSettings)
         builder.Services.AddWinFormsUserSettingsService();
+#endif
+#if (UseExceptionService)
         builder.Services.AddWinFormsExceptionService();
+#endif
+#if (UseLogging)
         builder.Logging.UseWinFormsLogging();
+#endif
 
         builder.UseStartupForm<Form1>()
             .UseHighDpiMode(HighDpiMode.SystemAware)
