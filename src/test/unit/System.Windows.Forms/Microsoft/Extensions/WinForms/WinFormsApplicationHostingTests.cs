@@ -825,6 +825,116 @@ public class WinFormsApplicationHostingTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Run_AsyncUiShutdown_PreservesApplicationExitDuringDeferredFormClose(bool cancelExit, bool componentManager)
+    {
+        using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
+        using ManualResetEventSlim secondReady = new();
+        using ManualResetEventSlim secondExited = new();
+        using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(10));
+        Form? secondForm = null;
+        int secondClosing = 0;
+        int secondClosed = 0;
+        Thread secondSta = new(() =>
+        {
+            using Form form = new();
+            secondForm = form;
+            form.FormClosing += (_, e) =>
+            {
+                if (e.CloseReason == CloseReason.ApplicationExitCall)
+                {
+                    secondClosing++;
+                    e.Cancel = cancelExit;
+                }
+            };
+            form.FormClosed += (_, e) =>
+            {
+                if (e.CloseReason == CloseReason.ApplicationExitCall)
+                {
+                    secondClosed++;
+                }
+            };
+            form.Shown += (_, _) => form.BeginInvoke(() => secondReady.Set());
+            Application.Run(form);
+            secondExited.Set();
+        }) { IsBackground = true };
+        secondSta.SetApartmentState(ApartmentState.STA);
+        secondSta.Start();
+        try
+        {
+            secondReady.Wait(watchdog.Token);
+            RunOnSta(() =>
+            {
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+                using Form form = new();
+                using Form owned = new();
+                using WinFormsApplication application = WinFormsApplication.CreateBuilder().UseStartupForm(form).Build();
+                List<CloseReason> closing = [];
+                List<CloseReason> closed = [];
+                List<CloseReason> ownedClosing = [];
+                List<CloseReason> ownedClosed = [];
+                int cleanupCount = 0;
+                form.FormClosing += (_, e) => closing.Add(e.CloseReason);
+                form.FormClosed += (_, e) => closed.Add(e.CloseReason);
+                owned.FormClosing += (_, e) => ownedClosing.Add(e.CloseReason);
+                owned.FormClosed += (_, e) => ownedClosed.Add(e.CloseReason);
+                form.Shown += (_, _) => form.BeginInvoke(() =>
+                {
+                    owned.Show(form);
+                    application.RegisterUiShutdown(async () =>
+                    {
+                        cleanupCount++;
+                        await Task.Yield();
+                        CancelEventArgs exit = new();
+                        Application.Exit(exit);
+                        exit.Cancel.Should().Be(cancelExit);
+                        if (!cancelExit)
+                        {
+                            Application.Exit();
+                        }
+
+                        form.IsDisposed.Should().BeFalse();
+                        secondExited.IsSet.Should().BeFalse();
+                    });
+                    form.Close();
+                });
+
+                application.Run(watchdog.Token);
+
+                cleanupCount.Should().Be(1);
+                closing.Should().Equal(CloseReason.UserClosing);
+                closed.Should().Equal(CloseReason.UserClosing);
+                ownedClosing.Should().Equal(CloseReason.FormOwnerClosing);
+                ownedClosed.Should().Equal(CloseReason.FormOwnerClosing);
+                form.IsDisposed.Should().BeTrue();
+            });
+
+            secondClosing.Should().Be(1);
+            secondClosed.Should().Be(cancelExit ? 0 : 1);
+            if (cancelExit)
+            {
+                secondExited.IsSet.Should().BeFalse();
+            }
+            else
+            {
+                secondExited.Wait(watchdog.Token);
+            }
+        }
+        finally
+        {
+            if (!secondExited.IsSet && secondForm is { IsHandleCreated: true } form)
+            {
+                form.BeginInvoke(() => Application.ExitThread());
+            }
+
+            secondSta.Join(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Run_AsyncUiShutdown_RegistrationRequiresOwnerDispatchAndReportsForcedLoopExit(bool componentManager)

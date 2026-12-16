@@ -46,7 +46,9 @@ public sealed class WinFormsApplication : IDisposable
     private bool _uiInitializationPosted;
     private List<Func<ValueTask>>? _uiShutdownCallbacks;
     private Task? _uiShutdownTask;
+    private Form? _deferredClosingForm;
     private Action? _completeDeferredClose;
+    private Action? _completeDeferredExit;
     private ExceptionDispatchInfo? _runFailure;
     private Exception? _messageLoopFailure;
     private bool _activationAttempted;
@@ -433,7 +435,9 @@ public sealed class WinFormsApplication : IDisposable
             if (_uiShutdownCallbacks is not null)
             {
                 RecordException(new InvalidOperationException(SR.WinFormsApplication_UiShutdownInterrupted));
+                _deferredClosingForm = null;
                 _completeDeferredClose = null;
+                _completeDeferredExit = null;
             }
 
             if (_uiShutdownTask is { IsCompleted: true })
@@ -567,30 +571,59 @@ public sealed class WinFormsApplication : IDisposable
         (_uiShutdownCallbacks ??= []).Add(shutdown);
     }
 
-    internal bool IsUiShutdownDeferred(Form? closingForm = null)
-        => _uiShutdownCallbacks is not null && (_uiStopping || _completeDeferredClose is not null)
-            && (closingForm is null || ReferenceEquals(_context?.MainForm, closingForm));
+    internal bool IsUiShutdownDeferred(Form closingForm)
+        => ReferenceEquals(_deferredClosingForm, closingForm)
+            || (_uiShutdownCallbacks is not null && (_uiStopping || _completeDeferredExit is not null)
+                && ReferenceEquals(_context?.MainForm, closingForm));
 
-    internal bool CanDeferUiShutdown => _uiShutdownCallbacks is not null && !_cleanupStarted && !_disposed;
+    internal bool IsApplicationExitDeferred => _completeDeferredExit is not null
+        || (_uiShutdownCallbacks is not null && _uiStopping && _deferredClosingForm is null);
+
+    internal bool IsPartOfDeferredFormClose(Form form)
+        => _deferredClosingForm is { } closingForm
+            && (ReferenceEquals(form, closingForm) || ReferenceEquals(form.Owner, closingForm)
+                || (form.IsHandleCreated && ReferenceEquals(form.MdiParent, closingForm)));
+
+    private bool CanDeferUiShutdown => _uiShutdownCallbacks is not null && !_cleanupStarted && !_disposed;
 
     internal bool TryDeferFormClose(Form form, CloseReason reason)
-        => _uiShutdownCallbacks is not null && ReferenceEquals(_context?.MainForm, form)
-            && TryDeferUiShutdown(() => form.CompleteDeferredClose(reason));
-
-    internal bool TryDeferUiShutdown(Action? completeClose = null)
     {
-        if (!CanDeferUiShutdown)
+        if (!CanDeferUiShutdown || !ReferenceEquals(_context?.MainForm, form))
         {
             return false;
         }
 
         if (!_uiStopping)
         {
-            _completeDeferredClose ??= completeClose;
+            _deferredClosingForm = form;
+            _completeDeferredClose = () => form.CompleteDeferredClose(reason);
         }
 
         RequestStop();
+        return true;
+    }
 
+    internal bool TryDeferApplicationExit(Action<Action?> completeExit)
+    {
+        if (!CanDeferUiShutdown)
+        {
+            return false;
+        }
+
+        Action? completeClose = _completeDeferredClose;
+        _completeDeferredExit = () => completeExit(completeClose is null ? null : () => CaptureFailure(completeClose));
+        RequestStop();
+        return true;
+    }
+
+    internal bool TryDeferUiShutdown()
+    {
+        if (!CanDeferUiShutdown)
+        {
+            return false;
+        }
+
+        RequestStop();
         return true;
     }
 
@@ -1187,8 +1220,10 @@ public sealed class WinFormsApplication : IDisposable
         finally
         {
             _uiShutdownCallbacks = null;
-            Action? completeClose = _completeDeferredClose;
+            Action? completeClose = _completeDeferredExit ?? _completeDeferredClose;
+            _deferredClosingForm = null;
             _completeDeferredClose = null;
+            _completeDeferredExit = null;
             ExitOnUiThread(completeClose);
         }
     }

@@ -1167,7 +1167,7 @@ public sealed partial class Application
             }
 
             var runner = ThreadContext.CurrentApplicationRunner;
-            if (runner?.IsUiShutdownDeferred() == true)
+            if (runner?.IsApplicationExitDeferred == true)
             {
                 e?.Cancel = false;
                 return;
@@ -1189,6 +1189,12 @@ public sealed partial class Application
                         Form? form = s_forms[i];
                         if (form is null || processedForms.Contains(form))
                         {
+                            continue;
+                        }
+
+                        if (runner?.IsPartOfDeferredFormClose(form) == true)
+                        {
+                            // The accepted window close will deliver these events with its original reason.
                             continue;
                         }
 
@@ -1214,8 +1220,7 @@ public sealed partial class Application
                     }
                 }
 
-                if (runner is { CanDeferUiShutdown: true }
-                    && runner.TryDeferUiShutdown(() => CompleteDeferredExit(processedForms ?? [])))
+                if (runner?.TryDeferApplicationExit(completeClose => CompleteDeferredExit(processedForms ?? [], completeClose)) == true)
                 {
                     e?.Cancel = false;
                     return;
@@ -1231,13 +1236,14 @@ public sealed partial class Application
         }
     }
 
-    private static void CompleteDeferredExit(HashSet<Form> approvedForms)
+    private static void CompleteDeferredExit(HashSet<Form> approvedForms, Action? completeClose)
     {
         lock (s_internalSyncObject)
         {
             s_exiting = true;
             try
             {
+                completeClose?.Invoke();
                 CompleteExit(approvedForms);
             }
             finally
