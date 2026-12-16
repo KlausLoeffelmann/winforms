@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Runtime.ExceptionServices;
 using System.Security.Principal;
@@ -13,7 +14,7 @@ namespace System.Windows.Forms.Tests;
 ///  Exercises the bounded internal single-instance prototype, not multi-user certification.
 /// </summary>
 [Collection("Sequential")]
-public class WinFormsSingleInstanceTests
+public class WinFormsSingleInstanceTests(ITestOutputHelper output)
 {
     private static TimeSpan Timeout => TimeSpan.FromSeconds(5);
 
@@ -291,23 +292,68 @@ public class WinFormsSingleInstanceTests
         await RunSecondaryProcessAsync(logicalId, WinFormsSingleInstanceResult.NotReady);
     }
 
-    private static async Task RunSecondaryProcessAsync(string logicalId, WinFormsSingleInstanceResult expected)
+    private async Task RunSecondaryProcessAsync(string logicalId, WinFormsSingleInstanceResult expected)
     {
+        Stopwatch elapsed = Stopwatch.StartNew();
         using Process child = StartWorker(logicalId, expected.ToString());
+        ConcurrentQueue<string> transcript = new();
+        RecordLine("parent", $"Started worker process {child.Id}.");
+        child.OutputDataReceived += (_, e) => RecordLine("stdout", e.Data);
+        child.ErrorDataReceived += (_, e) => RecordLine("stderr", e.Data);
+        child.BeginOutputReadLine();
+        child.BeginErrorReadLine();
+
         using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(30));
+        bool timedOut = false;
+        string diagnostics;
         try
         {
             await child.WaitForExitAsync(watchdog.Token);
-            child.ExitCode.Should().Be(0);
+            RecordLine("parent", $"Worker exited with code {child.ExitCode}.");
+        }
+        catch (OperationCanceledException) when (watchdog.IsCancellationRequested)
+        {
+            timedOut = true;
+            RecordLine("parent", "Worker exit watchdog expired.");
         }
         finally
         {
-            if (!child.HasExited)
+            try
             {
-                // Only this test-owned process; no process-name or shared-session cleanup.
-                child.Kill(entireProcessTree: true);
-                using CancellationTokenSource cleanup = new(TimeSpan.FromSeconds(5));
-                await child.WaitForExitAsync(cleanup.Token);
+                if (timedOut || !child.HasExited)
+                {
+                    if (!child.HasExited)
+                    {
+                        // Only this test-owned process; no process-name or shared-session cleanup.
+                        try
+                        {
+                            child.Kill(entireProcessTree: true);
+                        }
+                        catch (InvalidOperationException) when (child.HasExited)
+                        {
+                            // The worker exited between HasExited and Kill.
+                        }
+                    }
+
+                    using CancellationTokenSource cleanup = new(TimeSpan.FromSeconds(5));
+                    await child.WaitForExitAsync(cleanup.Token);
+                }
+            }
+            finally
+            {
+                diagnostics = $"Secondary worker, expected {expected}:{Environment.NewLine}{string.Join(Environment.NewLine, transcript)}";
+                output.WriteLine(diagnostics);
+            }
+        }
+
+        Assert.False(timedOut, diagnostics);
+        Assert.True(child.ExitCode == 0, diagnostics);
+
+        void RecordLine(string stream, string? line)
+        {
+            if (line is not null)
+            {
+                transcript.Enqueue($"{elapsed.Elapsed:c} [{stream}] {line}");
             }
         }
     }
@@ -316,12 +362,17 @@ public class WinFormsSingleInstanceTests
     {
         ProcessStartInfo start = new(Environment.ProcessPath!)
         {
-            UseShellExecute = false
+            UseShellExecute = false,
+            RedirectStandardOutput = readyPipe is null,
+            RedirectStandardError = readyPipe is null
         };
         start.ArgumentList.Add("--filter-method");
         start.ArgumentList.Add("System.Windows.Forms.Tests.WinFormsSingleInstanceTests.SecondaryProcessWorker");
         start.ArgumentList.Add("--parallel");
         start.ArgumentList.Add("none");
+        // The selected worker is a fact. Discovering unrelated theory data delays its launch.
+        start.ArgumentList.Add("--pre-enumerate-theories");
+        start.ArgumentList.Add("off");
         start.Environment["WINFORMS_14976_TEST_ID"] = logicalId;
         start.Environment["WINFORMS_14976_TEST_RESULT"] = expected;
         if (readyPipe is not null)
@@ -376,6 +427,7 @@ public class WinFormsSingleInstanceTests
             return;
         }
 
+        Console.Error.WriteLine("Worker entered.");
         WinFormsSingleInstanceIdentity identity = WinFormsSingleInstanceIdentity.Create(logicalId, "test");
         if (Environment.GetEnvironmentVariable("WINFORMS_14976_TEST_READY") is { } readyName)
         {
@@ -392,13 +444,166 @@ public class WinFormsSingleInstanceTests
             return;
         }
 
+        Console.Error.WriteLine("Starting activation transport.");
         WinFormsSingleInstanceSelection result = await WinFormsSingleInstance.SelectAsync(identity, ["", "日本語", @"C:\a b\file.txt", "\"quoted\""], true, Timeout, TestContext.Current.CancellationToken);
+        Console.Error.WriteLine($"Activation transport returned {result.Result}.");
         using WinFormsSingleInstance? accidentalPrimary = result.Primary;
         result.Result.Should().Be(Enum.Parse<WinFormsSingleInstanceResult>(Environment.GetEnvironmentVariable("WINFORMS_14976_TEST_RESULT")!));
         result.Primary.Should().BeNull();
         // A non-primary does not call Build/Run; no host or UI is required to select the role.
         Application.MessageLoop.Should().BeFalse();
         Application.OpenForms.Count.Should().Be(0);
+        Console.Error.WriteLine("Worker checks passed; returning to the test runner.");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Pipe_RealSecondaryProcessIsRejectedDuringModalLoadAndHandledAfterStartup(bool componentManager)
+    {
+        using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
+        RunOnSta(() =>
+        {
+            string logicalId = Guid.NewGuid().ToString();
+            WinFormsSingleInstanceIdentity identity = WinFormsSingleInstanceIdentity.Create(logicalId, "test");
+            using WinFormsSingleInstance leader = WinFormsSingleInstance.SelectAsync(identity, [], false, Timeout, TestContext.Current.CancellationToken)
+                .GetAwaiter().GetResult().Primary!;
+            using Form main = new();
+            using Form dialog = new();
+            int calls = 0;
+            int callsDuringLoad = 0;
+            int owner = Environment.CurrentManagedThreadId;
+            Task? earlyLaunch = null;
+            Task? readyLaunch = null;
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder()
+                .UseStartupForm(main)
+                .UseSingleInstance(leader, (_, request) =>
+                {
+                    calls++;
+                    Environment.CurrentManagedThreadId.Should().Be(owner);
+                    request.BringToForeground = false;
+                }).Build();
+
+            dialog.Shown += (_, _) => earlyLaunch = LaunchWhileDialogOpenAsync();
+            main.Load += (_, _) =>
+            {
+                dialog.ShowDialog(main);
+                callsDuringLoad = calls;
+            };
+            main.Shown += (_, _) => readyLaunch = LaunchAfterStartupAsync();
+
+            using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(50));
+            application.Run(watchdog.Token);
+            earlyLaunch!.GetAwaiter().GetResult();
+            readyLaunch!.GetAwaiter().GetResult();
+            callsDuringLoad.Should().Be(0);
+            calls.Should().Be(1);
+
+            async Task LaunchWhileDialogOpenAsync()
+            {
+                try
+                {
+                    await RunSecondaryProcessAsync(logicalId, WinFormsSingleInstanceResult.NotReady);
+                }
+                finally
+                {
+                    dialog.Close();
+                }
+            }
+
+            async Task LaunchAfterStartupAsync()
+            {
+                try
+                {
+                    await RunSecondaryProcessAsync(logicalId, WinFormsSingleInstanceResult.Handled);
+                }
+                finally
+                {
+                    application.RequestStop();
+                }
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Pipe_RealSecondaryCannotReenterTimedOutModalHandler(bool componentManager)
+    {
+        using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
+        RunOnSta(() =>
+        {
+            string logicalId = Guid.NewGuid().ToString();
+            WinFormsSingleInstanceIdentity identity = WinFormsSingleInstanceIdentity.Create(logicalId, "test");
+            using WinFormsSingleInstance leader = WinFormsSingleInstance.SelectAsync(
+                identity, [], false, TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken)
+                .GetAwaiter().GetResult().Primary!;
+            using Form main = new();
+            using Form dialog = new();
+            using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(50));
+            int calls = 0;
+            int callsInModal = 0;
+            bool modalEntered = false;
+            Task? launches = null;
+            Task<WinFormsSingleInstanceResult>? followUp = null;
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder()
+                .UseStartupForm(main)
+                .UseSingleInstance(leader, (sender, request) =>
+                {
+                    request.BringToForeground = false;
+                    if (++calls == 1)
+                    {
+                        dialog.ShowDialog(main);
+                        callsInModal = calls;
+                        var runner = (WinFormsApplication)sender!;
+                        main.BeginInvoke(() => followUp = DispatchAfterModalAsync(runner));
+                    }
+                }).Build();
+
+            dialog.Shown += (_, _) => modalEntered = true;
+            main.Shown += (_, _) => launches = LaunchAsync();
+
+            application.Run(watchdog.Token);
+            launches!.GetAwaiter().GetResult();
+            modalEntered.Should().BeTrue();
+            callsInModal.Should().Be(1);
+            followUp!.GetAwaiter().GetResult().Should().Be(WinFormsSingleInstanceResult.Handled);
+            calls.Should().Be(2);
+
+            async Task LaunchAsync()
+            {
+                try
+                {
+                    await RunSecondaryProcessAsync(logicalId, WinFormsSingleInstanceResult.Unknown);
+                    modalEntered.Should().BeTrue();
+                    dialog.Visible.Should().BeTrue();
+                    await RunSecondaryProcessAsync(logicalId, WinFormsSingleInstanceResult.Unavailable);
+                }
+                finally
+                {
+                    if (dialog.Visible)
+                    {
+                        dialog.Close();
+                    }
+                    else
+                    {
+                        application.RequestStop();
+                    }
+                }
+            }
+
+            async Task<WinFormsSingleInstanceResult> DispatchAfterModalAsync(WinFormsApplication runner)
+            {
+                try
+                {
+                    return await runner.DispatchNextInstanceAsync(new(Guid.NewGuid(), [], false), watchdog.Token);
+                }
+                finally
+                {
+                    runner.RequestStop();
+                }
+            }
+        });
     }
 
     [Fact]
@@ -644,6 +849,92 @@ public class WinFormsSingleInstanceTests
                 shutdownObserved.Should().BeTrue();
             }
         });
+    }
+
+    [Theory]
+    [InlineData("stop", 0)]
+    [InlineData("replace", 0)]
+    [InlineData("unchanged", 1)]
+    public void Dispatch_RevalidatesMainFormAfterRestore(string duringRestore, int expectedActivations)
+    {
+        RunOnSta(() =>
+        {
+            CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+            WinFormsSingleInstanceIdentity identity = WinFormsSingleInstanceIdentity.Create(Guid.NewGuid().ToString(), "test");
+            using WinFormsSingleInstance leader = WinFormsSingleInstance.SelectAsync(identity, [], false, Timeout, cancellationToken)
+                .GetAwaiter().GetResult().Primary!;
+            using Form parent = new() { IsMdiContainer = true };
+            using Form child = new() { MdiParent = parent };
+            using ApplicationContext context = new(parent);
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder()
+                .UseApplicationContext(() => context)
+                .UseSingleInstance(leader, (_, _) => { })
+                .Build();
+            MdiActivationObserver observer = new();
+            Task<WinFormsSingleInstanceResult>? request = null;
+            bool resizedDuringRestore = false;
+            parent.Shown += (_, _) =>
+            {
+                child.Show();
+                child.WindowState = FormWindowState.Minimized;
+                context.MainForm = child;
+                observer.AssignHandle(parent.Controls.OfType<MdiClient>().Single().Handle);
+                child.Resize += (_, _) =>
+                {
+                    if (resizedDuringRestore)
+                    {
+                        return;
+                    }
+
+                    resizedDuringRestore = true;
+                    observer.Target = child.Handle;
+                    switch (duringRestore)
+                    {
+                        case "stop":
+                            _ = application.StopAsync(cancellationToken);
+                            break;
+                        case "replace":
+                            context.MainForm = parent;
+                            break;
+                    }
+
+                    parent.BeginInvoke(() =>
+                    {
+                        observer.ReleaseHandle();
+                        _ = application.StopAsync(cancellationToken);
+                    });
+                };
+                request = application.DispatchNextInstanceAsync(new(Guid.NewGuid(), [], true), cancellationToken);
+            };
+
+            using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(10));
+            application.Run(watchdog.Token);
+
+            request!.GetAwaiter().GetResult().Should().Be(duringRestore == "stop"
+                ? WinFormsSingleInstanceResult.Unknown
+                : WinFormsSingleInstanceResult.Handled);
+            resizedDuringRestore.Should().BeTrue();
+            observer.Activations.Should().Be(expectedActivations);
+        });
+    }
+
+    /// <summary>
+    ///  Observes explicit MDI child activation without depending on desktop foreground permissions.
+    /// </summary>
+    private sealed class MdiActivationObserver : NativeWindow
+    {
+        internal nint Target { get; set; }
+        internal int Activations { get; private set; }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == PInvokeCore.WM_MDIACTIVATE && m.WParam == Target && Target != 0)
+            {
+                Activations++;
+            }
+
+            base.WndProc(ref m);
+        }
     }
 
     [Fact]

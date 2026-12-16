@@ -851,6 +851,59 @@ public class WinFormsApplicationRuntimeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void Run_InternalHostSeam_WaitsForSettingsSaveBeforeStoppingHost(bool componentManager)
+    {
+        using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
+        RunOnThread(() =>
+        {
+            CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+            ConcurrentQueue<string> trace = new();
+            TaskCompletionSource saveEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource releaseSave = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource hostStopEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TestHost host = new(trace, Environment.CurrentManagedThreadId)
+            {
+                OnStop = () => hostStopEntered.SetResult()
+            };
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder()
+                .UseApplicationContext(() => new ApplicationContext())
+                .ConfigureApplicationFeatures(features => features.PrepareSettingsSave = _ => async () =>
+                {
+                    trace.Enqueue("save-start");
+                    saveEntered.SetResult();
+                    await releaseSave.Task;
+                    trace.Enqueue("save-complete");
+                })
+                .Build(host);
+            application.Lifetime.ApplicationStarted += (_, _) =>
+                SynchronizationContext.Current!.Post(_ => application.StartupContext!.ExitThread(), null);
+
+            Task observer = Task.Run(async () =>
+            {
+                try
+                {
+                    await saveEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+                    application.UiCompletion.IsCompleted.Should().BeTrue();
+                    await Assert.ThrowsAsync<TimeoutException>(() =>
+                        hostStopEntered.Task.WaitAsync(TimeSpan.FromSeconds(1), cancellationToken));
+                }
+                finally
+                {
+                    releaseSave.TrySetResult();
+                }
+            });
+
+            application.Run(cancellationToken);
+            observer.GetAwaiter().GetResult();
+
+            trace.Should().ContainInOrder("save-start", "save-complete", "host-stop", "host-dispose");
+            host.StopCount.Should().Be(1);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void Run_InternalHostFailure_PreservesFailureAndCompletesCleanup(bool startupFailure)
     {
         RunOnThread(() =>
@@ -993,6 +1046,8 @@ public class WinFormsApplicationRuntimeTests
 
         internal Exception? StopFailure { get; init; }
 
+        internal Action? OnStop { get; init; }
+
         internal Task UiCompletion { get; set; } = Task.CompletedTask;
 
         internal bool RanOnUiThread { get; private set; }
@@ -1028,6 +1083,7 @@ public class WinFormsApplicationRuntimeTests
             StoppedBeforeUiCleanup = !UiCompletion.IsCompleted;
             StopCount++;
             trace.Enqueue("host-stop");
+            OnStop?.Invoke();
             if (StopFailure is not null)
             {
                 throw StopFailure;

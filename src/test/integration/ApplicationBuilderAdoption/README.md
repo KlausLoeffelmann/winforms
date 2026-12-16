@@ -55,7 +55,7 @@ VB Application Framework event/single-instance parity remains
 - `..\UIIntegrationTests\WinFormsAdoptionSampleTests.cs`: real-process checks,
   including original event handlers, scope disposal, tray window independence,
   pending-read cancellation, invalid startup configuration, and a test-owned
-  loopback server returning HTTP 200 or 503.
+  loopback server returning HTTP 200, 302 or 503.
 
 There is one root provider and one UI loop per application, no `Host.Run`,
 Form-local provider, internal lifetime API, or Hybrid dependency. Background
@@ -128,8 +128,9 @@ Repeat with both language entry points.
    and `--Backend:Endpoint=https://your-controlled-host`. A successful HEAD
    produces an HTTP status; unavailable/unsuccessful endpoints leave the click
    counter usable and display an unavailable/timeout status. HTTP is allowed
-   only for loopback development endpoints. URLs with credentials, query
-   strings or fragments are rejected; never place secrets in sample files.
+   only for loopback development endpoints. Redirects are not followed;
+   configure the final endpoint directly. URLs with credentials, query strings
+   or fragments are rejected; never place secrets in sample files.
    No public endpoint, account, API key, cloud SDK or network is required for
    the default sample or offline tests.
 

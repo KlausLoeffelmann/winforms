@@ -37,13 +37,16 @@ public static class BackendSample
                         "An online endpoint must be HTTPS (or loopback HTTP), without credentials, query or fragment.")
                     .ValidateOnStart();
                 services.AddSingleton<BackendState>();
-                services.AddSingleton<HttpClient>(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(10) });
                 if (context.Configuration.GetValue("Backend:Offline", true))
                 {
                     services.AddSingleton<IBackendSource, OfflineBackendSource>();
                 }
                 else
                 {
+                    services.AddSingleton<HttpClient>(_ => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+                    {
+                        Timeout = TimeSpan.FromSeconds(10)
+                    });
                     services.AddSingleton<IBackendSource, HttpBackendSource>();
                 }
 

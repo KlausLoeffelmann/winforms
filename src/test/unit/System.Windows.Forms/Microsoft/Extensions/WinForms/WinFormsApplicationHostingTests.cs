@@ -1,6 +1,7 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.ComponentModel;
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -727,6 +728,70 @@ public class WinFormsApplicationHostingTests
         });
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Run_AsyncUiShutdown_ResumesAcceptedCloseWithoutReplayingEvents(bool applicationExit, bool componentManager)
+    {
+        using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
+        RunOnSta(() =>
+        {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+            using Form form = new();
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder().UseStartupForm(form).Build();
+            List<(string Event, CloseReason Reason)> events = [];
+            bool rejectClose = true;
+            form.FormClosing += (_, e) =>
+            {
+                e.Cancel = rejectClose || events.Count != 0;
+                events.Add(("closing", e.CloseReason));
+            };
+            form.FormClosed += (_, e) => events.Add(("closed", e.CloseReason));
+            form.Disposed += (_, _) => events.Add(("disposed", CloseReason.None));
+            form.Shown += (_, _) => form.BeginInvoke(() =>
+            {
+                application.RegisterUiShutdown(async () =>
+                {
+                    await Task.Yield();
+                    form.IsDisposed.Should().BeFalse();
+                    events.Add(("cleanup", CloseReason.None));
+                    form.Close();
+                    Application.Exit();
+                });
+
+                Close();
+                form.IsDisposed.Should().BeFalse();
+                events.Should().ContainSingle();
+                events.Clear();
+                rejectClose = false;
+                Close();
+                Close();
+                events.Should().ContainSingle();
+
+                void Close()
+                {
+                    if (applicationExit)
+                    {
+                        CancelEventArgs exit = new();
+                        Application.Exit(exit);
+                        exit.Cancel.Should().Be(rejectClose);
+                    }
+                    else
+                    {
+                        form.Close();
+                    }
+                }
+            });
+
+            application.Run(TestContext.Current.CancellationToken);
+
+            CloseReason reason = applicationExit ? CloseReason.ApplicationExitCall : CloseReason.UserClosing;
+            events.Should().Equal(("closing", reason), ("cleanup", CloseReason.None), ("closed", reason), ("disposed", CloseReason.None));
+        });
+    }
+
     [Fact]
     public void Run_AsyncUiShutdown_CanceledUserCloseDoesNotCommitShutdown()
     {
@@ -759,14 +824,35 @@ public class WinFormsApplicationHostingTests
         });
     }
 
-    [Fact]
-    public void Run_AsyncUiShutdown_RegistrationRequiresOwnerDispatchAndReportsForcedLoopExit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Run_AsyncUiShutdown_RegistrationRequiresOwnerDispatchAndReportsForcedLoopExit(bool componentManager)
     {
+        using AppContextSwitchScope scope = new("Switch.System.Windows.Forms.EnableMsoComponentManager", componentManager);
         RunOnSta(() =>
         {
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             using Form form = new();
-            using WinFormsApplication application = WinFormsApplication.CreateBuilder().UseStartupForm(form).Build();
+            int featureShutdowns = 0;
+            int settingsPreparations = 0;
+            int settingsSaves = 0;
+            using WinFormsApplication application = WinFormsApplication.CreateBuilder()
+                .UseStartupForm(form)
+                .ConfigureApplicationFeatures(features =>
+                {
+                    features.Shutdown += (_, _) => featureShutdowns++;
+                    features.PrepareSettingsSave = _ =>
+                    {
+                        settingsPreparations++;
+                        return () =>
+                        {
+                            settingsSaves++;
+                            return Task.CompletedTask;
+                        };
+                    };
+                })
+                .Build();
             Assert.Throws<ArgumentNullException>(() => application.RegisterUiShutdown(null!));
             Assert.Throws<InvalidOperationException>(() =>
                 application.RegisterUiShutdown(() => ValueTask.CompletedTask));
@@ -788,6 +874,9 @@ public class WinFormsApplicationHostingTests
 
             failure.Message.Should().Be(SR.WinFormsApplication_UiShutdownInterrupted);
             callbacks.Should().Be(0);
+            featureShutdowns.Should().Be(0);
+            settingsPreparations.Should().Be(0);
+            settingsSaves.Should().Be(0);
             form.IsDisposed.Should().BeTrue();
             Assert.Throws<ObjectDisposedException>(() =>
                 application.RegisterUiShutdown(() => ValueTask.CompletedTask));

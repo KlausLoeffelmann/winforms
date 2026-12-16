@@ -34,9 +34,10 @@ internal sealed class WinFormsNetworkSource : IWinFormsNetworkSource
 /// </summary>
 /// <remarks>
 ///  <para>
-///   A notification is not a transition log. Serial UI reads prevent delayed source callbacks from
-///   delivering stale payloads. Dispose invalidates queued work before unsubscribing, without owning
-///   the source or dispatcher. Source and consumer failures terminate the selected application run.
+///   A notification is not a transition log. Invalidations during a delivery trigger one fresh read
+///   after the handler returns, even if it pumps a nested message loop. Dispose invalidates queued
+///   work before unsubscribing, without owning the source or dispatcher. Source and consumer failures
+///   terminate the selected application run.
 ///  </para>
 /// </remarks>
 internal sealed class WinFormsNetworkAvailability(
@@ -52,6 +53,7 @@ internal sealed class WinFormsNetworkAvailability(
     private bool _active;
     private bool _subscribed;
     private bool _pending;
+    private bool _invalidated;
     private bool _available;
 
     internal void Start()
@@ -74,23 +76,33 @@ internal sealed class WinFormsNetworkAvailability(
     {
         lock (_gate)
         {
-            if (!_active || _pending)
+            if (!_active)
             {
                 return;
             }
 
-            _pending = true;
-            try
+            _invalidated = true;
+            if (!_pending)
             {
-                _dispatcher!.BeginInvoke(Deliver);
+                QueueDelivery();
             }
-            catch (Exception exception) when (!exception.IsCriticalException())
-            {
-                _pending = false;
-                _active = false;
-                _dispatcher = null;
-                postFailure(exception);
-            }
+        }
+    }
+
+    // Called with _gate held. _pending covers both queued and executing delivery.
+    private void QueueDelivery()
+    {
+        _pending = true;
+        try
+        {
+            _dispatcher!.BeginInvoke(Deliver);
+        }
+        catch (Exception exception) when (!exception.IsCriticalException())
+        {
+            _pending = false;
+            _active = false;
+            _dispatcher = null;
+            postFailure(exception);
         }
     }
 
@@ -98,9 +110,10 @@ internal sealed class WinFormsNetworkAvailability(
     {
         lock (_gate)
         {
-            _pending = false;
+            _invalidated = false;
             if (!_active || stopping())
             {
+                _pending = false;
                 return;
             }
         }
@@ -117,6 +130,17 @@ internal sealed class WinFormsNetworkAvailability(
         catch (Exception exception) when (!exception.IsCriticalException())
         {
             failure(exception);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _pending = false;
+                if (_active && _invalidated && !stopping())
+                {
+                    QueueDelivery();
+                }
+            }
         }
     }
 

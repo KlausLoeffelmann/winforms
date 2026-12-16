@@ -29,7 +29,7 @@ public sealed class WinFormsApplication : IDisposable
     private readonly TaskCompletionSource _runCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _startupCancellation = new();
     private readonly List<Exception> _exceptions = [];
-    private readonly WinFormsApplicationFeatures? _features;
+    private WinFormsApplicationFeatures? _features;
     private WinFormsShutdownReason? _shutdownReason;
     private Func<Task>? _saveSettings;
     private Task? _settingsSaveTask;
@@ -46,6 +46,7 @@ public sealed class WinFormsApplication : IDisposable
     private bool _uiInitializationPosted;
     private List<Func<ValueTask>>? _uiShutdownCallbacks;
     private Task? _uiShutdownTask;
+    private Action? _completeDeferredClose;
     private ExceptionDispatchInfo? _runFailure;
     private Exception? _messageLoopFailure;
     private bool _activationAttempted;
@@ -61,6 +62,7 @@ public sealed class WinFormsApplication : IDisposable
     private WinFormsSingleInstance? _singleInstance;
     private EventHandler<WinFormsNextInstanceRequest>? _nextInstance;
     private CancellationTokenSource? _activationStopping;
+    private bool _activationExecuting;
     private WinFormsSplashLifetime? _splash;
     private WinFormsNetworkAvailability? _network;
     private bool _startupUiReady;
@@ -93,7 +95,7 @@ public sealed class WinFormsApplication : IDisposable
                 return WinFormsSingleInstanceResult.Stopping;
             }
 
-            if (!_loopEntered || _dispatcher is null || (_splash is not null && !_startupUiReady))
+            if (!_startupUiReady || _dispatcher is null)
             {
                 return WinFormsSingleInstanceResult.NotReady;
             }
@@ -132,35 +134,25 @@ public sealed class WinFormsApplication : IDisposable
                     }
                 }
 
-                try
+                if (_activationExecuting)
                 {
-                    _nextInstance!.Invoke(this, request);
-                }
-                catch (Exception exception) when (!exception.IsCriticalException())
-                {
-                    completion.TrySetResult(WinFormsSingleInstanceResult.HandlerFailed);
+                    completion.TrySetResult(WinFormsSingleInstanceResult.Unavailable);
                     return;
                 }
 
+                // The transport can time out while user code or focus work pumps a nested loop.
+                WinFormsSingleInstanceResult result;
+                _activationExecuting = true;
                 try
                 {
-                    // Only the selected context's live Form; no global OpenForms search or forced foreground.
-                    if (request.BringToForeground && !StopRequested && _context?.MainForm is { IsDisposed: false, Visible: true } form)
-                    {
-                        if (form.WindowState == FormWindowState.Minimized)
-                        {
-                            form.WindowState = FormWindowState.Normal;
-                        }
-
-                        form.Activate();
-                    }
-
-                    completion.TrySetResult(WinFormsSingleInstanceResult.Handled);
+                    result = ExecuteNextInstance(request);
                 }
-                catch (Exception exception) when (!exception.IsCriticalException())
+                finally
                 {
-                    completion.TrySetResult(WinFormsSingleInstanceResult.HandledFocusFailed);
+                    _activationExecuting = false;
                 }
+
+                completion.TrySetResult(result);
             });
         }
         catch (Exception exception) when (!exception.IsCriticalException())
@@ -169,6 +161,42 @@ public sealed class WinFormsApplication : IDisposable
         }
 
         return await completion.Task.ConfigureAwait(false);
+    }
+
+    private WinFormsSingleInstanceResult ExecuteNextInstance(WinFormsNextInstanceRequest request)
+    {
+        try
+        {
+            _nextInstance!.Invoke(this, request);
+        }
+        catch (Exception exception) when (!exception.IsCriticalException())
+        {
+            return WinFormsSingleInstanceResult.HandlerFailed;
+        }
+
+        try
+        {
+            // Only the selected context's live Form; no global OpenForms search or forced foreground.
+            if (request.BringToForeground && !StopRequested && _context?.MainForm is { IsDisposed: false, Visible: true } form)
+            {
+                if (form.WindowState == FormWindowState.Minimized)
+                {
+                    form.WindowState = FormWindowState.Normal;
+                }
+
+                // Restoring can synchronously run resize handlers that stop the app or replace its main form.
+                if (ReferenceEquals(_context?.MainForm, form) && form is { IsDisposed: false, Visible: true } && !StopRequested)
+                {
+                    form.Activate();
+                }
+            }
+
+            return WinFormsSingleInstanceResult.Handled;
+        }
+        catch (Exception exception) when (!exception.IsCriticalException())
+        {
+            return WinFormsSingleInstanceResult.HandledFocusFailed;
+        }
     }
 
     internal WinFormsApplication(
@@ -405,6 +433,7 @@ public sealed class WinFormsApplication : IDisposable
             if (_uiShutdownCallbacks is not null)
             {
                 RecordException(new InvalidOperationException(SR.WinFormsApplication_UiShutdownInterrupted));
+                _completeDeferredClose = null;
             }
 
             if (_uiShutdownTask is { IsCompleted: true })
@@ -538,12 +567,26 @@ public sealed class WinFormsApplication : IDisposable
         (_uiShutdownCallbacks ??= []).Add(shutdown);
     }
 
-    internal bool TryDeferUiShutdown(Form? closingForm = null)
+    internal bool IsUiShutdownDeferred(Form? closingForm = null)
+        => _uiShutdownCallbacks is not null && (_uiStopping || _completeDeferredClose is not null)
+            && (closingForm is null || ReferenceEquals(_context?.MainForm, closingForm));
+
+    internal bool CanDeferUiShutdown => _uiShutdownCallbacks is not null && !_cleanupStarted && !_disposed;
+
+    internal bool TryDeferFormClose(Form form, CloseReason reason)
+        => _uiShutdownCallbacks is not null && ReferenceEquals(_context?.MainForm, form)
+            && TryDeferUiShutdown(() => form.CompleteDeferredClose(reason));
+
+    internal bool TryDeferUiShutdown(Action? completeClose = null)
     {
-        if (_uiShutdownCallbacks is null || _cleanupStarted || _disposed
-            || (closingForm is not null && !ReferenceEquals(_context?.MainForm, closingForm)))
+        if (!CanDeferUiShutdown)
         {
             return false;
+        }
+
+        if (!_uiStopping)
+        {
+            _completeDeferredClose ??= completeClose;
         }
 
         RequestStop();
@@ -585,6 +628,13 @@ public sealed class WinFormsApplication : IDisposable
 
         _featureShutdown = true;
         NotifyStopping();
+
+        // A forced loop exit can leave required UI cleanup pending before Run reports the interruption.
+        if (_uiShutdownCallbacks is not null)
+        {
+            return;
+        }
+
         if (_splash is not null && !_startupUiReady)
         {
             return;
@@ -622,22 +672,19 @@ public sealed class WinFormsApplication : IDisposable
     internal async Task CompleteSettingsSaveAsync()
     {
         await _uiStopped.Task.ConfigureAwait(false);
-        if (_saveSettings is null)
-        {
-            return;
-        }
-
         Task save;
         lock (_stateLock)
         {
+            if (_saveSettings is not { } persist)
+            {
+                return;
+            }
+
             save = _settingsSaveTask ??= Task.Run(async () =>
             {
                 try
                 {
-                    if (_saveSettings is { } persist)
-                    {
-                        await persist().ConfigureAwait(false);
-                    }
+                    await persist().ConfigureAwait(false);
                 }
                 catch (Exception exception) when (!exception.IsCriticalException())
                 {
@@ -664,9 +711,9 @@ public sealed class WinFormsApplication : IDisposable
     /// </summary>
     internal void ShowStartupUi()
     {
-        if (_splash is null && _features?.NetworkAvailabilityChanged is null)
+        if (_splash is null && _features?.NetworkAvailabilityChanged is null && _singleInstance is null)
         {
-            // Preserve the existing visibility path when neither desktop feature is selected.
+            // Preserve the existing visibility path when no feature needs the readiness signal.
             _context!.MainForm?.Visible = true;
             return;
         }
@@ -710,6 +757,7 @@ public sealed class WinFormsApplication : IDisposable
             return;
         }
 
+        // Setting Visible can synchronously run Load and pump a modal dialog before returning.
         lock (_stateLock)
         {
             _startupUiReady = true;
@@ -1139,15 +1187,24 @@ public sealed class WinFormsApplication : IDisposable
         finally
         {
             _uiShutdownCallbacks = null;
-            ExitOnUiThread();
+            Action? completeClose = _completeDeferredClose;
+            _completeDeferredClose = null;
+            ExitOnUiThread(completeClose);
         }
     }
 
-    private void ExitOnUiThread()
+    private void ExitOnUiThread(Action? completeClose = null)
     {
         try
         {
-            Application.Exit(new CancelEventArgs());
+            if (completeClose is null)
+            {
+                Application.Exit(new CancelEventArgs());
+            }
+            else
+            {
+                completeClose();
+            }
         }
         catch (Exception exception) when (!exception.IsCriticalException())
         {
@@ -1200,7 +1257,7 @@ public sealed class WinFormsApplication : IDisposable
         {
             await _stopRequest.Task.ConfigureAwait(false);
             CaptureFailure(_hostLifetime!.StopApplication);
-            await _uiStopped.Task.ConfigureAwait(false);
+            await CompleteSettingsSaveAsync().ConfigureAwait(false);
             try
             {
                 await _host!.StopAsync(CancellationToken.None).ConfigureAwait(false);
@@ -1225,6 +1282,11 @@ public sealed class WinFormsApplication : IDisposable
             _uiInitialize = null;
             _uiInitializationShutdown = null;
             _uiInitializationTask = null;
+            _features = null;
+            _splash = null;
+            _network = null;
+            _saveSettings = null;
+            _settingsSaveTask = null;
             _startupCancellation.Dispose();
             _activationStopping?.Dispose();
             _singleInstance = null;

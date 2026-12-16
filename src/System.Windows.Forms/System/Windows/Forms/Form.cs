@@ -6769,7 +6769,10 @@ public partial class Form : ContainerControl
     {
         // A closed handler can call Close again before the committed close disposes the handle.
         // A modal close can instead belong to a new ShowDialog run nested in that handler.
-        if (m.MsgInternal == PInvokeCore.WM_CLOSE && !Modal && _formStateEx[s_formStateExInCloseEventDispatch] != 0)
+        // An accepted deferred close also owns completion while its cleanup is pending.
+        if (m.MsgInternal == PInvokeCore.WM_CLOSE && !Modal
+            && (_formStateEx[s_formStateExInCloseEventDispatch] != 0
+                || Application.ThreadContext.CurrentApplicationRunner?.IsUiShutdownDeferred(this) == true))
         {
             return;
         }
@@ -6867,9 +6870,9 @@ public partial class Form : ContainerControl
             }
 
             if (!e.Cancel && !Modal && m.MsgInternal == PInvokeCore.WM_CLOSE
-                && Application.ThreadContext.CurrentApplicationRunner?.TryDeferUiShutdown(this) == true)
+                && Application.ThreadContext.CurrentApplicationRunner?.TryDeferFormClose(this, e.CloseReason) == true)
             {
-                e.Cancel = true;
+                return;
             }
 
             if (m.MsgInternal == PInvokeCore.WM_QUERYENDSESSION)
@@ -6894,66 +6897,77 @@ public partial class Form : ContainerControl
 
         // Pass 2 (WM_CLOSE & WM_ENDSESSION)... Fire closed
         // event on all mdi children and ourselves
-        if (m.Msg != (int)PInvokeCore.WM_QUERYENDSESSION)
+        if (m.MsgInternal != PInvokeCore.WM_QUERYENDSESSION && !e.Cancel)
         {
-            FormClosedEventArgs fc;
-            if (!e.Cancel)
+            CompleteClose();
+        }
+    }
+
+    internal void CompleteDeferredClose(CloseReason reason)
+    {
+        if (!IsDisposed && !Disposing)
+        {
+            CloseReason = reason;
+            CompleteClose(reason);
+        }
+    }
+
+    private void CompleteClose(CloseReason? reason = null)
+    {
+        FormClosedEventArgs fc;
+        IsClosing = true;
+        int previousCloseEventDispatch = _formStateEx[s_formStateExInCloseEventDispatch];
+        _formStateEx[s_formStateExInCloseEventDispatch] = 1;
+        try
+        {
+            if (IsMdiContainer)
             {
-                IsClosing = true;
-                int previousCloseEventDispatch = _formStateEx[s_formStateExInCloseEventDispatch];
-                _formStateEx[s_formStateExInCloseEventDispatch] = 1;
-                try
+                fc = new FormClosedEventArgs(CloseReason.MdiFormClosing);
+                foreach (Form mdiChild in MdiChildren)
                 {
-                    if (IsMdiContainer)
+                    if (mdiChild.IsHandleCreated)
                     {
-                        fc = new FormClosedEventArgs(CloseReason.MdiFormClosing);
-                        foreach (Form mdiChild in MdiChildren)
-                        {
-                            if (mdiChild.IsHandleCreated)
-                            {
-                                mdiChild.IsTopMdiWindowClosing = IsClosing;
+                        mdiChild.IsTopMdiWindowClosing = IsClosing;
 #pragma warning disable WFDEV004 // Type or member is obsolete - compat
-                                mdiChild.OnClosed(fc);
+                        mdiChild.OnClosed(fc);
 #pragma warning restore WFDEV004
-                                mdiChild.OnFormClosed(fc);
-                            }
-                        }
+                        mdiChild.OnFormClosed(fc);
                     }
-
-                    // Call OnClosed/OnFormClosed on all the forms that current form owns.
-                    if (Properties.TryGetValue(s_propOwnedForms, out List<Form>? ownedForms))
-                    {
-                        for (int i = ownedForms.Count - 1; i >= 0; i--)
-                        {
-                            Form ownedForm = ownedForms[i];
-                            if (ownedForm.Modal)
-                            {
-                                // The modal message loop will exit after the owner disposes the dialog.
-                                ownedForm.IsClosing = true;
-                            }
-
-                            fc = new FormClosedEventArgs(CloseReason.FormOwnerClosing);
-                            // Call OnClosed and OnFormClosed on the child forms.
-#pragma warning disable WFDEV004 // Type or member is obsolete - compat
-                            ownedForm.OnClosed(fc);
-#pragma warning restore WFDEV004
-                            ownedForm.OnFormClosed(fc);
-                        }
-                    }
-
-                    fc = new FormClosedEventArgs(CloseReason);
-#pragma warning disable WFDEV004 // Type or member is obsolete - compat
-                    OnClosed(fc);
-#pragma warning restore WFDEV004
-                    OnFormClosed(fc);
-
-                    Dispose();
-                }
-                finally
-                {
-                    _formStateEx[s_formStateExInCloseEventDispatch] = previousCloseEventDispatch;
                 }
             }
+
+            // Call OnClosed/OnFormClosed on all the forms that current form owns.
+            if (Properties.TryGetValue(s_propOwnedForms, out List<Form>? ownedForms))
+            {
+                for (int i = ownedForms.Count - 1; i >= 0; i--)
+                {
+                    Form ownedForm = ownedForms[i];
+                    if (ownedForm.Modal)
+                    {
+                        // The modal message loop will exit after the owner disposes the dialog.
+                        ownedForm.IsClosing = true;
+                    }
+
+                    fc = new FormClosedEventArgs(CloseReason.FormOwnerClosing);
+                    // Call OnClosed and OnFormClosed on the child forms.
+#pragma warning disable WFDEV004 // Type or member is obsolete - compat
+                    ownedForm.OnClosed(fc);
+#pragma warning restore WFDEV004
+                    ownedForm.OnFormClosed(fc);
+                }
+            }
+
+            fc = new FormClosedEventArgs(reason ?? CloseReason);
+#pragma warning disable WFDEV004 // Type or member is obsolete - compat
+            OnClosed(fc);
+#pragma warning restore WFDEV004
+            OnFormClosed(fc);
+
+            Dispose();
+        }
+        finally
+        {
+            _formStateEx[s_formStateExInCloseEventDispatch] = previousCloseEventDispatch;
         }
     }
 
