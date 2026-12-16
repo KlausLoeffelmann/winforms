@@ -1536,7 +1536,92 @@ public class WinFormsApplicationHostingTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Run_HostLifetimeStartup_DistinguishesShutdownFromTimeout(bool timeout)
+    public void UseHost_ConfigureContainerCannotReplaceTrackedLifetime(bool replaceLifetime)
+    {
+        RunOnSta(() =>
+        {
+            using Form form = new();
+            bool waitedForStart = false;
+            CallbackHostLifetime configuredLifetime = new(token =>
+            {
+                waitedForStart = true;
+                return Task.CompletedTask;
+            });
+            HostBuilder hostBuilder = new();
+            hostBuilder.ConfigureServices(services => services.AddSingleton<IHostLifetime>(configuredLifetime));
+            hostBuilder.ConfigureContainer<IServiceCollection>((_, services) =>
+            {
+                if (replaceLifetime)
+                {
+                    services.AddSingleton<IHostLifetime>(new CallbackHostLifetime(_ => Task.CompletedTask));
+                }
+            });
+            WinFormsApplicationBuilder builder = WinFormsApplication.CreateBuilder()
+                .UseStartupForm(form)
+                .UseHost(hostBuilder);
+
+            if (replaceLifetime)
+            {
+                Assert.Throws<InvalidOperationException>(() => builder.Build())
+                    .Message.Should().Be(SR.WinFormsApplication_UnsupportedHostBuilder);
+                form.IsDisposed.Should().BeFalse();
+                waitedForStart.Should().BeFalse();
+            }
+            else
+            {
+                using WinFormsApplication application = builder.Build();
+                form.Shown += (_, _) => form.BeginInvoke(() => form.Close());
+                application.Run(TestContext.Current.CancellationToken);
+                waitedForStart.Should().BeTrue();
+                form.IsDisposed.Should().BeTrue();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task StartupCancellation_PreservesTimeoutAfterShutdownObservation()
+    {
+        using CancellationTokenSource shutdown = new();
+        using CancellationTokenSource forwardedShutdown = new();
+        using CancellationTokenSource timeout = new();
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(forwardedShutdown.Token, timeout.Token);
+        using ManualResetEventSlim shutdownObserved = new();
+        using ManualResetEventSlim releaseShutdown = new();
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        TimeSpan wait = TimeSpan.FromSeconds(10);
+        using CancellationTokenRegistration pauseBeforeLink = forwardedShutdown.Token.Register(() =>
+        {
+            shutdownObserved.Set();
+            releaseShutdown.Wait(wait, cancellationToken).Should().BeTrue();
+        });
+
+        WinFormsApplicationHost.StartupCancellation startup = new();
+        startup.Configure(forwardedShutdown, shutdown.Token, CancellationToken.None);
+        // Pause shutdown forwarding after it has observed the request but before it reaches the link.
+        startup.Observe(linked.Token);
+        Task stop = shutdown.CancelAsync();
+        try
+        {
+            shutdownObserved.Wait(wait, cancellationToken).Should().BeTrue();
+            linked.IsCancellationRequested.Should().BeFalse();
+            timeout.Cancel();
+
+            linked.IsCancellationRequested.Should().BeTrue();
+            startup.WasCanceledByShutdown(linked.Token).Should().BeFalse();
+        }
+        finally
+        {
+            releaseShutdown.Set();
+            await stop;
+            startup.StopObserving();
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Run_HostLifetimeStartup_DistinguishesShutdownFromTimeout(bool timeout, bool finiteTimeout)
     {
         RunOnSta(() =>
         {
@@ -1545,9 +1630,10 @@ public class WinFormsApplicationHostingTests
                 .UseApplicationContext(() => throw new InvalidOperationException("Startup must skip UI."))
                 .UseHost(new HostBuilder().ConfigureServices(services =>
                 {
-                    if (timeout)
+                    if (finiteTimeout)
                     {
-                        services.Configure<HostOptions>(options => options.StartupTimeout = TimeSpan.FromSeconds(1));
+                        services.Configure<HostOptions>(options =>
+                            options.StartupTimeout = timeout ? TimeSpan.FromSeconds(1) : TimeSpan.FromSeconds(30));
                     }
 
                     services.AddSingleton<IHostLifetime>(provider => new CallbackHostLifetime(async token =>

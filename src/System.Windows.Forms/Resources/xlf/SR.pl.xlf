@@ -11650,8 +11650,8 @@ Stos śledzenia, w którym wystąpiła zabroniona operacja:
         <note />
       </trans-unit>
       <trans-unit id="WinFormsApplication_UnsupportedHostBuilder">
-        <source>The host builder must preserve the registered Windows Forms host adapter and provide one singleton IHost factory.</source>
-        <target state="new">The host builder must preserve the registered Windows Forms host adapter and provide one singleton IHost factory.</target>
+        <source>The host builder must preserve the registered Windows Forms host and lifetime adapters and provide one singleton IHost factory.</source>
+        <target state="new">The host builder must preserve the registered Windows Forms host and lifetime adapters and provide one singleton IHost factory.</target>
         <note />
       </trans-unit>
       <trans-unit id="WinFormsApplication_WrongThread">

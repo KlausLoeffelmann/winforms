@@ -58,7 +58,8 @@ internal sealed class WinFormsApplicationHost : IHost
         {
             IHost host = builder.Build();
             if (!ReferenceEquals(host, adapter)
-                || !ReferenceEquals(System.ServiceExtensions.GetRequiredService<IHost>(host.Services), adapter))
+                || !ReferenceEquals(System.ServiceExtensions.GetRequiredService<IHost>(host.Services), adapter)
+                || host.Services.GetService(typeof(IHostLifetime)) is not StartupLifetime)
             {
                 if (!ReferenceEquals(host, adapter))
                 {
@@ -119,11 +120,16 @@ internal sealed class WinFormsApplicationHost : IHost
 
     private async Task StartCoreAsync(CancellationToken cancellationToken)
     {
-        _startupCancellation.SetShutdownTokens(
-            cancellationToken, System.ServiceExtensions.GetRequiredService<IHostApplicationLifetime>(Services).ApplicationStopping);
+        cancellationToken.ThrowIfCancellationRequested();
+        using CancellationTokenSource forwardedShutdown = new();
+        _startupCancellation.Configure(
+            forwardedShutdown,
+            cancellationToken,
+            System.ServiceExtensions.GetRequiredService<IHostApplicationLifetime>(Services).ApplicationStopping);
         try
         {
-            await _inner.StartAsync(cancellationToken).ConfigureAwait(false);
+            // Finish observing off the cancellation stack, even if a startup continuation ran inline.
+            await _inner.StartAsync(forwardedShutdown.Token).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         }
         finally
         {
@@ -200,19 +206,25 @@ internal sealed class WinFormsApplicationHost : IHost
     }
 
     /// <summary>
-    ///  Distinguishes cancellation of the linked host startup token by shutdown from host startup timeout.
+    ///  Attributes linked startup cancellation to a synchronous, adapter-owned shutdown signal.
     /// </summary>
-    private sealed class StartupCancellation
+    internal sealed class StartupCancellation
     {
+        [ThreadStatic]
+        private static StartupCancellation? s_forwardingShutdown;
+
+        private CancellationTokenSource? _forwardedShutdown;
         private CancellationToken _coordinatorToken;
         private CancellationToken _applicationStopping;
         private CancellationToken _hostToken;
         private CancellationTokenRegistration _coordinatorRegistration;
         private CancellationTokenRegistration _stoppingRegistration;
+        private CancellationTokenRegistration _hostRegistration;
         private volatile bool _shutdownCanceledStartup;
 
-        internal void SetShutdownTokens(CancellationToken coordinatorToken, CancellationToken applicationStopping)
+        internal void Configure(CancellationTokenSource forwardedShutdown, CancellationToken coordinatorToken, CancellationToken applicationStopping)
         {
+            _forwardedShutdown = forwardedShutdown;
             _coordinatorToken = coordinatorToken;
             _applicationStopping = applicationStopping;
         }
@@ -220,18 +232,30 @@ internal sealed class WinFormsApplicationHost : IHost
         internal void Observe(CancellationToken hostToken)
         {
             _hostToken = hostToken;
-            _shutdownCanceledStartup = _coordinatorToken.IsCancellationRequested || _applicationStopping.IsCancellationRequested;
+            _hostRegistration = hostToken.UnsafeRegister(static state =>
+            {
+                var startup = (StartupCancellation)state!;
+                // The timeout may win while shutdown is being forwarded on another thread.
+                startup._shutdownCanceledStartup = ReferenceEquals(s_forwardingShutdown, startup);
+            }, this);
 
-            // Registered after the host's linking callbacks, so these normally run before its token is canceled.
-            _coordinatorRegistration = _coordinatorToken.UnsafeRegister(static state => ((StartupCancellation)state!).ObserveShutdown(), this);
-            _stoppingRegistration = _applicationStopping.UnsafeRegister(static state => ((StartupCancellation)state!).ObserveShutdown(), this);
+            // ApplicationStopping also links directly to the host token. Forward ahead of that callback
+            // when possible; if the host token was already canceled, retain the ambiguous failure.
+            _coordinatorRegistration = _coordinatorToken.UnsafeRegister(static state => ((StartupCancellation)state!).ForwardShutdown(), this);
+            _stoppingRegistration = _applicationStopping.UnsafeRegister(static state => ((StartupCancellation)state!).ForwardShutdown(), this);
         }
 
-        private void ObserveShutdown()
+        private void ForwardShutdown()
         {
-            if (!_hostToken.IsCancellationRequested)
+            StartupCancellation? previous = s_forwardingShutdown;
+            s_forwardingShutdown = this;
+            try
             {
-                _shutdownCanceledStartup = true;
+                _forwardedShutdown!.Cancel();
+            }
+            finally
+            {
+                s_forwardingShutdown = previous;
             }
         }
 
@@ -242,6 +266,7 @@ internal sealed class WinFormsApplicationHost : IHost
         {
             _coordinatorRegistration.Dispose();
             _stoppingRegistration.Dispose();
+            _hostRegistration.Dispose();
         }
     }
 }

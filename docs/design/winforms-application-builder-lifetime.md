@@ -445,9 +445,12 @@ Only the selected `IHostBuilder` contract is supported here; a `HostApplicationB
 and general DI/form-activation APIs are not introduced. Host construction occurs during application
 build without starting hosted services or activating startup UI. Host startup finishes off the UI
 thread before startup UI creation. The real host's application lifetime is never replaced.
-The adapter forwards the configured `IHostLifetime` and observes Generic Host's linked startup
-token there. Shutdown cancellation skips UI activation; unrelated startup cancellation and host
-startup timeouts still surface after cleanup.
+The adapter forwards the `IHostLifetime` configured through `ConfigureServices` and observes Generic
+Host's linked startup token there. Build rejects a later registration (for example, through
+`ConfigureContainer`) that bypasses that wrapper. Shutdown cancellation skips UI activation.
+The adapter recognizes shutdown only when its forwarded shutdown signal synchronously cancels
+that linked token. Unrelated cancellation, timeouts, and cancellations whose source cannot be
+established still surface after cleanup.
 Once host building begins, this builder is consumed even if host construction fails, because the
 underlying Generic Host builder cannot be retried. A failed build leaves a supplied form caller-owned.
 

@@ -121,7 +121,7 @@
     <value>A host builder has already been selected for this Windows Forms application.</value>
   </data>
   <data name="WinFormsApplication_UnsupportedHostBuilder" xml:space="preserve">
-    <value>The host builder must preserve the registered Windows Forms host adapter and provide one singleton IHost factory.</value>
+    <value>The host builder must preserve the registered Windows Forms host and lifetime adapters and provide one singleton IHost factory.</value>
   </data>
   <data name="WinFormsApplication_HostStartRequiresRun" xml:space="preserve">
     <value>Start the Windows Forms application and its host by calling Run on the owning STA thread.</value>
