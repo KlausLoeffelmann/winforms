@@ -1,18 +1,24 @@
 parameters:
   name: ''
   targetArchitecture: null
+  skipTests: false
   timeoutInMinutes: 120
   enableMicrobuild: true
   enablePublishBuildArtifacts: true
   enablePublishTestResults: true
   enablePublishBuildAssets: true
   enablePublishUsingPipelines: true
+  # Opt in only on agents provisioned with the matching prototype Core/Desktop runtime train.
+  templateLifecycleTests: false
+  templatePerformanceTests: false
 
 jobs:
   - job: ${{ parameters.name }}
     displayName: ${{ parameters.name }}
     timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
     variables:
+    - name: _SkipTests
+      value: ${{ parameters.skipTests }}
     - template: /eng/common/templates/variables/pool-providers.yml
     pool:
       ${{ if eq(variables['System.TeamProject'], 'public') }}:
@@ -94,7 +100,7 @@ jobs:
         /bl:$(BUILD.SOURCESDIRECTORY)\artifacts\log\$(_BuildConfig)\Test-${{ parameters.targetArchitecture }}.binlog
         /m:1
       displayName: Run Unit Tests
-      condition: and(eq(variables['System.TeamProject'], 'public'), ne('${{ parameters.targetArchitecture }}', 'arm64'))
+      condition: and(eq(variables['System.TeamProject'], 'public'), ne('${{ parameters.targetArchitecture }}', 'arm64'), ne(variables['_SkipTests'], 'true'))
 
     # Run Integration Tests
     # Tests are run with /m:1 to avoid parallelism across different assemblies which can lead to
@@ -113,7 +119,7 @@ jobs:
       env:
         XUNIT_LOGS: $(BUILD.SOURCESDIRECTORY)\artifacts\log\$(_BuildConfig)
       displayName: Run Integration Tests
-      condition: and(eq(variables['System.TeamProject'], 'public'), ne('${{ parameters.targetArchitecture }}', 'arm64'))
+      condition: and(eq(variables['System.TeamProject'], 'public'), ne('${{ parameters.targetArchitecture }}', 'arm64'), ne(variables['_SkipTests'], 'true'))
 
     # Create Nuget package, sign, and publish
     - script: eng\cibuild.cmd
@@ -128,6 +134,60 @@ jobs:
       displayName: Pack, Sign, and Publish
       condition: eq('${{ parameters.targetArchitecture }}', 'x64')
 
+    - ${{ if and(parameters.templateLifecycleTests, eq(parameters.targetArchitecture, 'x64')) }}:
+      - task: PowerShell@2
+        displayName: Validate Application Builder template lifecycle
+        condition: and(succeeded(), eq(variables['_BuildConfig'], 'Debug'), ne(variables['_SkipTests'], 'true'))
+        timeoutInMinutes: 45
+        inputs:
+          pwsh: true
+          targetType: inline
+          script: |
+            $packages = @(Get-ChildItem 'artifacts\packages\Debug\NonShipping' -Filter 'Microsoft.Dotnet.WinForms.ProjectTemplates.*.nupkg')
+            if ($packages.Count -ne 1) { throw 'Expected exactly one freshly packed template artifact.' }
+            & '.\pkg\Microsoft.Dotnet.WinForms.ProjectTemplates\tests\Test-TemplateLifecycle.ps1' `
+              -TemplatePackage $packages[0].FullName `
+              -HostingPackageDirectory 'artifacts\packages\Debug\Shipping' `
+              -PrototypeWinFormsDirectory 'artifacts\bin\System.Windows.Forms\Debug\net12.0' `
+              -OutputRoot 'artifacts\log\Debug\TemplateLifecycle'
+      - task: PublishTestResults@2
+        displayName: Publish template lifecycle results
+        condition: and(succeededOrFailed(), eq(variables['_BuildConfig'], 'Debug'), ne(variables['_SkipTests'], 'true'))
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: 'artifacts/log/Debug/TemplateLifecycle/**/results.xml'
+          failTaskOnFailedTests: true
+          failTaskOnMissingResultsFile: true
+
+    - ${{ if and(parameters.templatePerformanceTests, eq(parameters.targetArchitecture, 'x64')) }}:
+      - task: PowerShell@2
+        displayName: Measure Release Application Builder template performance
+        condition: and(succeeded(), eq(variables['_BuildConfig'], 'Release'), ne(variables['_SkipTests'], 'true'))
+        timeoutInMinutes: 60
+        inputs:
+          pwsh: true
+          targetType: inline
+          script: |
+            & '.\build.cmd' -projects 'pkg\Microsoft.Dotnet.WinForms.ProjectTemplates\tests\PerformanceDriver\TemplatePerformanceDriver.csproj' `
+              -configuration Release -verbosity minimal
+            if ($LASTEXITCODE -ne 0) { throw 'Performance observer build failed.' }
+            $packages = @(Get-ChildItem 'artifacts\packages\Release\NonShipping' -Filter 'Microsoft.Dotnet.WinForms.ProjectTemplates.*.nupkg')
+            if ($packages.Count -ne 1) { throw 'Expected exactly one freshly packed template artifact.' }
+            $root = Join-Path $PWD 'artifacts\log\Release\TemplatePerformance'
+            & '.\pkg\Microsoft.Dotnet.WinForms.ProjectTemplates\tests\Test-TemplateLifecycle.ps1' `
+              -TemplatePackage $packages[0].FullName `
+              -HostingPackageDirectory 'artifacts\packages\Release\Shipping' `
+              -PrototypeWinFormsDirectory 'artifacts\bin\System.Windows.Forms\Release\net12.0' `
+              -RuntimeIdentifiers win-x64 -OutputRoot (Join-Path $root 'lifecycle')
+            $runs = @(Get-ChildItem (Join-Path $root 'lifecycle') -Directory)
+            if ($runs.Count -ne 1) { throw 'Expected one successful lifecycle source run.' }
+            & '.\pkg\Microsoft.Dotnet.WinForms.ProjectTemplates\tests\Measure-TemplatePerformance.ps1' `
+              -LifecycleOutput $runs[0].FullName `
+              -HostingPackageDirectory 'artifacts\packages\Release\Shipping' `
+              -PrototypeWinFormsDirectory 'artifacts\bin\System.Windows.Forms\Release\net12.0' `
+              -Driver 'artifacts\bin\TemplatePerformanceDriver\Release\net12.0\TemplatePerformanceDriver.exe' `
+              -OutputRoot $root -Repeats 2 -Warmup 1
+
     # Upload code coverage data
     - script: $(Build.SourcesDirectory)/.dotnet/dotnet msbuild -restore
         eng/CodeCoverage.proj
@@ -135,7 +195,7 @@ jobs:
         $(_InternalRuntimeDownloadArgs)
         /bl:$(BUILD.SOURCESDIRECTORY)\artifacts\log\$(_BuildConfig)\CodeCoverage-${{ parameters.targetArchitecture }}.binlog
       displayName: Upload coverage to codecov.io
-      condition: and(succeeded(), eq(variables._Coverage, 'true'), eq('${{ parameters.targetArchitecture }}', 'x64'))
+      condition: and(succeeded(), eq(variables._Coverage, 'true'), eq('${{ parameters.targetArchitecture }}', 'x64'), ne(variables['_SkipTests'], 'true'))
 
     #Publish code coverage results
     - task: PublishCodeCoverageResults@2
@@ -143,8 +203,9 @@ jobs:
         summaryFileLocation: '$(Build.SourcesDirectory)\artifacts\bin\CodeCoverage\coverage\full\Cobertura.xml'
         pathToSources: '$(Build.SourcesDirectory)'
       displayName: PublishCodeCoverageResults
-      condition: and(eq(variables['_BuildConfig'], 'Debug'), eq('${{ parameters.targetArchitecture }}', 'x64'))
+      condition: and(eq(variables['_BuildConfig'], 'Debug'), eq('${{ parameters.targetArchitecture }}', 'x64'), ne(variables['_SkipTests'], 'true'))
 
     - template: post-build-PR.yml
       parameters:
         name: ${{ parameters.name }}
+        targetArchitecture: ${{ parameters.targetArchitecture }}

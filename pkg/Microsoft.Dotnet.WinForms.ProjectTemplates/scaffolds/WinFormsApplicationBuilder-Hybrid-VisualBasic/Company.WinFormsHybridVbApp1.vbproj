@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net12.0-windows</TargetFramework>
+    <RootNamespace>Company.WinFormsHybridVbApp1</RootNamespace>
+    <StartupObject>Company.WinFormsHybridVbApp1.Program</StartupObject>
+    <UseWindowsForms>true</UseWindowsForms>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionStrict>On</OptionStrict>
+    <OptionInfer>On</OptionInfer>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Razor\**\*</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebView.WindowsForms" Version="11.0.0-rc.2.26505.5" />
+    <PackageReference Include="Microsoft.Extensions.WinForms.Hosting" Version="12.0.0-dev" />
+    <ProjectReference Include="Razor\Company.WinFormsHybridVbApp1.Razor.csproj" />
+    <None Update="appsettings.json;wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- WebView2 also adds WPF references; this WinForms-only app does not use them. -->
+  <Target Name="RemoveUnusedWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+</Project>

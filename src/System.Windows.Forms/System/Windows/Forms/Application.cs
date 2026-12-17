@@ -1166,14 +1166,22 @@ public sealed partial class Application
                 return;
             }
 
+            var runner = ThreadContext.CurrentApplicationRunner;
+            if (runner?.IsApplicationExitDeferred == true)
+            {
+                e?.Cancel = false;
+                return;
+            }
+
             s_exiting = true;
 
             try
             {
                 // Raise the FormClosing and FormClosed events for each open form
+                HashSet<Form>? processedForms = null;
                 if (s_forms?.Count > 0)
                 {
-                    HashSet<Form> processedForms = new(s_forms.Count);
+                    processedForms = new(s_forms.Count);
                     int version = s_forms.AddVersion;
                     // We need to iterate in backward order to not violate MDI closing events rules
                     for (int i = s_forms.Count - 1; i > -1; i--)
@@ -1184,6 +1192,12 @@ public sealed partial class Application
                             continue;
                         }
 
+                        if (runner?.IsPartOfDeferredFormClose(form) == true)
+                        {
+                            // The accepted window close will deliver these events with its original reason.
+                            continue;
+                        }
+
                         processedForms.Add(form);
                         // Here user can remove existing forms or add new
                         if (form.RaiseFormClosingOnAppExit())
@@ -1191,7 +1205,6 @@ public sealed partial class Application
                             // A form refused to close
                             e?.Cancel = true;
 
-                            processedForms.Clear();
                             return;
                         }
 
@@ -1205,25 +1218,15 @@ public sealed partial class Application
                             i = Math.Min(i, s_forms.Count); // Form can be removed from the collection, we need to check it
                         }
                     }
-
-                    processedForms.Clear();
-                    while (s_forms.Count > 0)
-                    {
-                        // We need to iterate in backward order to not violate MDI closing events rules
-                        Form? form = s_forms[^1];
-                        if (form is not null)
-                        {
-                            // OnFormClosed removes the form from the FormCollection
-                            form.RaiseFormClosedOnAppExit();
-                        }
-                        else
-                        {
-                            s_forms.RemoveAt(s_forms.Count - 1);
-                        }
-                    }
                 }
 
-                ThreadContext.ExitApplication();
+                if (runner?.TryDeferApplicationExit(completeClose => CompleteDeferredExit(processedForms ?? [], completeClose)) == true)
+                {
+                    e?.Cancel = false;
+                    return;
+                }
+
+                CompleteExit();
                 e?.Cancel = false;
             }
             finally
@@ -1231,6 +1234,52 @@ public sealed partial class Application
                 s_exiting = false;
             }
         }
+    }
+
+    private static void CompleteDeferredExit(HashSet<Form> approvedForms, Action? completeClose)
+    {
+        lock (s_internalSyncObject)
+        {
+            s_exiting = true;
+            try
+            {
+                completeClose?.Invoke();
+                CompleteExit(approvedForms);
+            }
+            finally
+            {
+                s_exiting = false;
+            }
+        }
+    }
+
+    private static void CompleteExit(HashSet<Form>? approvedForms = null)
+    {
+        // Iterate backward to preserve MDI event ordering.
+        for (int i = (s_forms?.Count ?? 0) - 1; i >= 0;)
+        {
+            Form? form = s_forms![i];
+            if (form is not null)
+            {
+                // Forms opened during cleanup were not part of the accepted close.
+                if (approvedForms is not null && !approvedForms.Remove(form))
+                {
+                    i--;
+                    continue;
+                }
+
+                // OnFormClosed removes the form from the FormCollection.
+                form.RaiseFormClosedOnAppExit();
+            }
+            else
+            {
+                s_forms.RemoveAt(i);
+            }
+
+            i = s_forms.Count - 1;
+        }
+
+        ThreadContext.ExitApplication();
     }
 
     /// <summary>

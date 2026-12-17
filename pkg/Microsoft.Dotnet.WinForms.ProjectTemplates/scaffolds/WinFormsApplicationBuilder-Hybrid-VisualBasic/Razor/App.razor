@@ -1,0 +1,15 @@
+@namespace Company.WinFormsHybridVbApp1.Razor
+@using Microsoft.AspNetCore.Components.Web
+
+<main>
+    <h1>WinForms Hybrid Application Builder (VB host)</h1>
+    <p>This component is compiled by the C# Razor class library.</p>
+    <p role="status">Button clicks: @_count</p>
+    <button @onclick="Increment">Increment</button>
+</main>
+
+@code {
+    private int _count;
+
+    private void Increment() => _count++;
+}

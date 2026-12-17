@@ -17,6 +17,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <MigrationSampleProject Include="..\ApplicationBuilderMigration\CSharp\ApplicationBuilderMigration.CSharp.csproj" />
+    <MigrationSampleProject Include="..\ApplicationBuilderMigration\VisualBasic\ApplicationBuilderMigration.VisualBasic.vbproj" />
+    <ProjectReference Include="@(MigrationSampleProject)" ReferenceOutputAssembly="false" Private="false" />
+    <ParityWorkerProject Include="..\ApplicationBuilderParity\CSharp\ApplicationBuilderParity.CSharp.csproj" />
+    <ParityWorkerProject Include="..\ApplicationBuilderParity\VisualBasic\ApplicationBuilderParity.VisualBasic.vbproj" />
+    <ProjectReference Include="@(ParityWorkerProject)" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\..\..\Microsoft.VisualBasic.Forms\src\Microsoft.VisualBasic.Forms.vbproj" />
     <ProjectReference Include="..\..\..\Common\tests\TestUtilities\System.Private.Windows.Core.TestUtilities.csproj" />
     <ProjectReference Include="..\..\..\System.Design\src\System.Design.Facade.csproj" />
     <ProjectReference Include="..\..\..\System.Drawing.Design\src\System.Drawing.Design.Facade.csproj" />
@@ -24,6 +31,23 @@
     <ProjectReference Include="..\..\..\System.Windows.Forms\System.Windows.Forms.csproj" />
     <ProjectReference Include="..\..\util\System.Windows.Forms\System.Windows.Forms.TestUtilities.csproj" />
     <ProjectReference Include="..\System.Windows.Forms.IntegrationTests.Common\System.Windows.Forms.IntegrationTests.Common.csproj" />
+    <ProjectReference Include="..\WinFormsApplicationBuilder\CSharp\WinFormsApplicationBuilder.CSharp.csproj" />
+    <ProjectReference Include="..\WinFormsApplicationBuilder\VisualBasic\WinFormsApplicationBuilder.VisualBasic.vbproj" />
+    <ProjectReference Include="..\ApplicationBuilderScopes\CSharp\ApplicationBuilderScopes.CSharp.csproj" />
+    <ProjectReference Include="..\ApplicationBuilderScopes\VisualBasic\ApplicationBuilderScopes.VisualBasic.vbproj" />
+    <ProjectReference Include="..\ApplicationBuilderInfrastructure\CSharp\ApplicationBuilderInfrastructure.CSharp.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\ApplicationBuilderInfrastructure\VisualBasic\ApplicationBuilderInfrastructure.VisualBasic.vbproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\ApplicationBuilderInfrastructure\Shared\ApplicationBuilderInfrastructure.Shared.csproj" />
+    <ProjectReference Include="..\ApplicationBuilderAdoption\Migration\CSharp\ApplicationBuilderAdoption.Migration.CSharp.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\ApplicationBuilderAdoption\Migration\VisualBasic\ApplicationBuilderAdoption.Migration.VisualBasic.vbproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\ApplicationBuilderAdoption\Enterprise\CSharp\ApplicationBuilderAdoption.Enterprise.CSharp.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\ApplicationBuilderAdoption\Enterprise\VisualBasic\ApplicationBuilderAdoption.Enterprise.VisualBasic.vbproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\ApplicationBuilderAdoption\Tray\CSharp\ApplicationBuilderAdoption.Tray.CSharp.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\ApplicationBuilderAdoption\Tray\VisualBasic\ApplicationBuilderAdoption.Tray.VisualBasic.vbproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\ApplicationBuilderAdoption\Backend\CSharp\ApplicationBuilderAdoption.Backend.CSharp.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\ApplicationBuilderAdoption\Backend\VisualBasic\ApplicationBuilderAdoption.Backend.VisualBasic.vbproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\WinFormsApplicationLifetimePerformance\WinFormsApplicationLifetimePerformance.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\WinFormsInfrastructurePerformance\WinFormsInfrastructurePerformance.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 
   <ItemGroup>
@@ -49,5 +73,27 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
+
+  <Target Name="CopyParityWorkers" AfterTargets="Build">
+    <MSBuild Projects="@(ParityWorkerProject)"
+             Targets="GetParityPayload"
+             BuildInParallel="false">
+      <Output TaskParameter="TargetOutputs" ItemName="_ParityWorkerPayload" />
+    </MSBuild>
+    <Copy SourceFiles="@(_ParityWorkerPayload)"
+          DestinationFiles="@(_ParityWorkerPayload->'$(TargetDir)%(RelativeDestination)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyMigrationSamples" AfterTargets="Build">
+    <MSBuild Projects="@(MigrationSampleProject)"
+             Targets="GetMigrationPayload"
+             BuildInParallel="false">
+      <Output TaskParameter="TargetOutputs" ItemName="_MigrationSamplePayload" />
+    </MSBuild>
+    <Copy SourceFiles="@(_MigrationSamplePayload)"
+          DestinationFiles="@(_MigrationSamplePayload->'$(TargetDir)%(RelativeDestination)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>
