@@ -9,7 +9,6 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security;
-using Microsoft.CSharp;
 
 namespace System.Resources.Tools;
 
@@ -43,7 +42,7 @@ namespace System.Resources.Tools;
 /// </remarks>
 public static partial class StronglyTypedResourceBuilder
 {
-    // Keep the generated member names in VerifyResourceNames in sync with EmitBasicClassMembers.
+    // Note - if you add a new property to the class, add logic to reject keys of that name in VerifyResourceNames.
 
     private const string ResourceManagerFieldName = "resourceMan";
     private const string ResourceManagerPropertyName = "ResourceManager";
@@ -83,7 +82,7 @@ public static partial class StronglyTypedResourceBuilder
     /// </param>
     /// <param name="unmatchable">
     ///  A <see cref="string"/> array that contains each resource name for which a property cannot be generated.
-    ///  A property cannot be generated if the resource name cannot be made into a valid, unique identifier.
+    ///  Typically, a property cannot be generated because the resource name is not a valid identifier.
     /// </param>
     /// <exception cref="ArgumentNullException">
     ///  <para>
@@ -135,7 +134,7 @@ public static partial class StronglyTypedResourceBuilder
     /// </param>
     /// <param name="unmatchable">
     ///  A <see cref="string"/> array that contains each resource name for which a property cannot be generated.
-    ///  A property cannot be generated if the resource name cannot be made into a valid, unique identifier.
+    ///  Typically, a property cannot be generated because the resource name is not a valid identifier.
     /// </param>
     /// <returns>A <see cref="CodeCompileUnit"/> container.</returns>
     /// <exception cref="ArgumentNullException">
@@ -163,7 +162,7 @@ public static partial class StronglyTypedResourceBuilder
     {
         ArgumentNullException.ThrowIfNull(resourceList);
 
-        Dictionary<string, ResourceData> resourceTypes = new(StringComparer.Ordinal);
+        Dictionary<string, ResourceData> resourceTypes = new(StringComparer.InvariantCultureIgnoreCase);
         foreach (DictionaryEntry entry in resourceList)
         {
             ResourceData data;
@@ -219,7 +218,7 @@ public static partial class StronglyTypedResourceBuilder
     /// </param>
     /// <param name="unmatchable">
     ///  A <see cref="string"/> array that contains each resource name for which a property cannot be generated.
-    ///  A property cannot be generated if the resource name cannot be made into a valid, unique identifier.
+    ///  Typically, a property cannot be generated because the resource name is not a valid identifier.
     /// </param>
     /// <returns>A <see cref="CodeCompileUnit"/> container.</returns>
     public static CodeCompileUnit Create(
@@ -254,7 +253,7 @@ public static partial class StronglyTypedResourceBuilder
     /// </param>
     /// <param name="unmatchable">
     ///  A <see cref="string"/> array that contains each resource name for which a property cannot be generated.
-    ///  A property cannot be generated if the resource name cannot be made into a valid, unique identifier.
+    ///  Typically, a property cannot be generated because the resource name is not a valid identifier.
     /// </param>
     /// <returns>A <see cref="CodeCompileUnit"/> container.</returns>
     public static CodeCompileUnit Create(
@@ -269,7 +268,7 @@ public static partial class StronglyTypedResourceBuilder
         ArgumentNullException.ThrowIfNull(resxFile);
 
         // Read the resources from a ResX file into a dictionary - name & type name
-        Dictionary<string, ResourceData> resourceList = new(StringComparer.Ordinal);
+        Dictionary<string, ResourceData> resourceList = new(StringComparer.InvariantCultureIgnoreCase);
         using (ResXResourceReader reader = new(resxFile))
         {
             reader.UseResXDataNodes = true;
@@ -318,11 +317,15 @@ public static partial class StronglyTypedResourceBuilder
         // all duplicate resources that were fixed up to the same name (like "A B" and "A-B" both going to "A_B").
         List<string> errors = [];
 
+        // Verify the resource names are valid property names, and they don't conflict. This includes checking for
+        // language-specific keywords, translating spaces to underscores, etc.
+        var cleanedResourceList = VerifyResourceNames(resourceList, codeProvider, errors, out Dictionary<string, string> reverseFixupTable);
+
         // Verify the class name is legal.
         string className = baseName;
 
         // Attempt to fix up class name, and throw an exception if it fails.
-        if (!IsValidCodeIdentifier(className, codeProvider))
+        if (!codeProvider.IsValidIdentifier(className))
         {
             string? fixedClassName = VerifyResourceName(className, codeProvider);
             if (fixedClassName is not null)
@@ -331,13 +334,10 @@ public static partial class StronglyTypedResourceBuilder
             }
         }
 
-        if (!IsValidCodeIdentifier(className, codeProvider))
+        if (!codeProvider.IsValidIdentifier(className))
         {
             throw new ArgumentException(string.Format(SR.InvalidIdentifier, className));
         }
-
-        // Check the repaired resource identifiers against each other and the generated class and members.
-        var cleanedResourceList = VerifyResourceNames(resourceList, className, codeProvider, errors, out Dictionary<string, string> originalResourceNames);
 
         // If we have a namespace, verify the namespace is legal, attempting to fix it up if needed.
         if (!string.IsNullOrEmpty(generatedCodeNamespace))
@@ -414,10 +414,12 @@ public static partial class StronglyTypedResourceBuilder
         // Now for each resource, add a property
         foreach ((string propertyName, ResourceData resource) in cleanedResourceList)
         {
-            originalResourceNames.TryGetValue(propertyName, out string? resourceName);
+            // The resourceName will be the original value, before fixups, if any.
+            reverseFixupTable.TryGetValue(propertyName, out string? resourceName);
+            resourceName ??= propertyName;
             if (!DefineResourceFetchingProperty(
                 propertyName,
-                resourceName ?? propertyName,
+                resourceName,
                 resource,
                 classType,
                 internalClass,
@@ -837,60 +839,41 @@ public static partial class StronglyTypedResourceBuilder
             }
         }
 
-        if (IsValidCodeIdentifier(key, provider, isNameSpace))
+        if (provider.IsValidIdentifier(key))
         {
             return key;
         }
 
         // Now try fixing up keywords like "for".
         key = provider.CreateValidIdentifier(key);
-        if (IsValidCodeIdentifier(key, provider, isNameSpace))
+        if (provider.IsValidIdentifier(key))
         {
             return key;
         }
 
         // Make one last ditch effort by prepending _. This fixes keys that start with a number.
         key = $"_{key}";
-        return IsValidCodeIdentifier(key, provider, isNameSpace) ? key : null;
+        return provider.IsValidIdentifier(key) ? key : null;
     }
-
-    // Providers may accept language-specific escaping that cannot appear in a CodeDOM identifier.
-    private static bool IsValidCodeIdentifier(string identifier, CodeDomProvider provider, bool isNameSpace = false)
-        => (isNameSpace || CodeGenerator.IsValidLanguageIndependentIdentifier(identifier))
-            && provider.IsValidIdentifier(identifier);
 
     private static SortedList<string, ResourceData> VerifyResourceNames(
         Dictionary<string, ResourceData> resourceList,
-        string className,
         CodeDomProvider codeProvider,
         List<string> errors,
-        out Dictionary<string, string> originalResourceNames)
+        out Dictionary<string, string> reverseFixupTable)
     {
-        originalResourceNames = new(StringComparer.InvariantCultureIgnoreCase);
+        reverseFixupTable = new(0, StringComparer.InvariantCultureIgnoreCase);
         SortedList<string, ResourceData> cleanedResourceList = new(resourceList.Count, StringComparer.InvariantCultureIgnoreCase);
-        HashSet<string> conflictingNames = new(StringComparer.InvariantCultureIgnoreCase);
-        StringComparer identifierComparer = (codeProvider.LanguageOptions & LanguageOptions.CaseInsensitive) != 0
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-        HashSet<string> reservedNames = new(identifierComparer)
-        {
-            ResourceManagerFieldName,
-            ResourceManagerPropertyName,
-            CultureInfoFieldName,
-            CultureInfoPropertyName
-        };
-
-        // C# rejects members with the enclosing type's name; Visual Basic permits them.
-        if (codeProvider is CSharpCodeProvider)
-        {
-            reservedNames.Add(className);
-        }
 
         foreach (KeyValuePair<string, ResourceData> entry in resourceList)
         {
             string key = entry.Key;
 
-            if (typeof(void) == entry.Value.Type)
+            // Disallow a property named ResourceManager or Culture - we add those. Any other properties we add
+            // also must be listed here. Also disallow resource values of type Void.
+            if (string.Equals(key, ResourceManagerPropertyName) ||
+                string.Equals(key, CultureInfoPropertyName) ||
+                typeof(void) == entry.Value.Type)
             {
                 errors.Add(key);
                 continue;
@@ -904,31 +887,50 @@ public static partial class StronglyTypedResourceBuilder
                 continue;
             }
 
-            string? propertyName = IsValidCodeIdentifier(key, codeProvider) ? key : VerifyResourceName(key, codeProvider);
-            if (propertyName is null || reservedNames.Contains(propertyName) || conflictingNames.Contains(propertyName))
+            if (!codeProvider.IsValidIdentifier(key))
             {
-                errors.Add(key);
-                continue;
-            }
-
-            if (cleanedResourceList.TryAdd(propertyName, entry.Value))
-            {
-                if (propertyName != key)
+                string? newKey = VerifyResourceName(key, codeProvider, isNameSpace: false);
+                if (newKey is null)
                 {
-                    originalResourceNames.Add(propertyName, key);
+                    errors.Add(key);
+                    continue;
                 }
 
-                continue;
+                // Now see if we've already mapped another key to the same name.
+                if (reverseFixupTable.TryGetValue(newKey, out string? oldDuplicateKey))
+                {
+                    // We can't handle this key nor the previous one. Remove the old one.
+                    if (!errors.Contains(oldDuplicateKey))
+                    {
+                        errors.Add(oldDuplicateKey);
+                    }
+
+                    cleanedResourceList.Remove(newKey);
+
+                    errors.Add(key);
+                    continue;
+                }
+
+                reverseFixupTable[newKey] = key;
+                key = newKey;
             }
 
-            // Once an identifier collides, later resources must not recreate its accessor.
-            conflictingNames.Add(propertyName);
-            int existingIndex = cleanedResourceList.IndexOfKey(propertyName);
-            string existingName = cleanedResourceList.Keys[existingIndex];
-            originalResourceNames.Remove(existingName, out string? originalName);
-            errors.Add(originalName ?? existingName);
-            errors.Add(key);
-            cleanedResourceList.RemoveAt(existingIndex);
+            ResourceData value = entry.Value;
+            if (!cleanedResourceList.TryAdd(key, value))
+            {
+                // There was a case-insensitive conflict between two keys. Or possibly one key was fixed up in a
+                // way that conflicts with another key (ie, "A B" and "A_B").
+                if (reverseFixupTable.Remove(key, out string? fixedUp))
+                {
+                    if (!errors.Contains(fixedUp))
+                    {
+                        errors.Add(fixedUp);
+                    }
+                }
+
+                errors.Add(entry.Key);
+                cleanedResourceList.Remove(key);
+            }
         }
 
         return cleanedResourceList;

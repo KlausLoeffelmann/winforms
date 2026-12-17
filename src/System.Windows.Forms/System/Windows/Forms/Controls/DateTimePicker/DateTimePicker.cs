@@ -1207,7 +1207,7 @@ public partial class DateTimePicker : Control
 
     private void ResetCalendarTitleForeColor()
     {
-        CalendarTitleForeColor = DefaultTitleForeColor;
+        CalendarTitleBackColor = DefaultForeColor;
     }
 
     private void ResetCalendarTrailingForeColor()

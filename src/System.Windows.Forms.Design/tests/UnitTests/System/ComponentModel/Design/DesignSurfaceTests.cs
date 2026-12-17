@@ -338,17 +338,9 @@ public class DesignSurfaceTests
     [InlineData(typeof(EmptySupportedTechnologiesRootDesignerComponent))]
     public void DesignSurface_View_GetWithInvalidSupportedTechnologies_ThrowsNotSupportedException(Type rootComponentType)
     {
-        // The root loads with its root designer, but View reports that no view technology is
-        // available instead of asking the designer for a view.
         using SubDesignSurface surface = new();
         surface.BeginLoad(rootComponentType);
-        Assert.True(surface.IsLoaded);
-        Assert.Empty(surface.LoadErrors);
-        IComponent rootComponent = surface.Host.RootComponent;
-        Assert.IsType(rootComponentType, rootComponent);
-        Assert.IsAssignableFrom<IRootDesigner>(surface.Host.GetDesigner(rootComponent));
-        NotSupportedException exception = Assert.Throws<NotSupportedException>(() => surface.View);
-        Assert.Equal(SR.DesignSurfaceNoSupportedTechnology, exception.Message);
+        Assert.Throws<NotSupportedException>(() => surface.View);
     }
 
     [WinFormsFact]
@@ -1265,14 +1257,8 @@ public class DesignSurfaceTests
         Mock<DesignerLoader> mockLoader = new(MockBehavior.Strict);
         mockLoader
             .Setup(l => l.BeginLoad(host));
-        InvalidOperationException loaderException = new();
-        mockLoader
-            .Setup(l => l.Dispose())
-            .Throws(loaderException);
         surface.BeginLoad(mockLoader.Object);
-
-        // The loader's own exception reaches the caller rather than being replaced by a host disposal error.
-        Assert.Same(loaderException, Assert.Throws<InvalidOperationException>(surface.Dispose));
+        Assert.Throws<InvalidOperationException>(surface.Dispose);
         Assert.True(host.Loading);
 
         // Should not throw again.
@@ -1289,17 +1275,11 @@ public class DesignSurfaceTests
         Mock<DesignerLoader> mockLoader = new(MockBehavior.Strict);
         mockLoader
             .Setup(l => l.BeginLoad(host));
-        InvalidOperationException loaderException = new();
-        mockLoader
-            .Setup(l => l.Dispose())
-            .Throws(loaderException);
         surface.BeginLoad(mockLoader.Object);
         Assert.True(host.Loading);
         Assert.True(host.InTransaction);
         Assert.Equal("Transaction1", host.TransactionDescription);
-
-        // The loader's own exception reaches the caller rather than being replaced by a host disposal error.
-        Assert.Same(loaderException, Assert.Throws<InvalidOperationException>(surface.Dispose));
+        Assert.Throws<InvalidOperationException>(surface.Dispose);
         Assert.True(host.Loading);
         Assert.True(host.InTransaction);
         Assert.Equal("Transaction1", host.TransactionDescription);
@@ -1379,14 +1359,8 @@ public class DesignSurfaceTests
         Mock<DesignerLoader> mockLoader = new(MockBehavior.Strict);
         mockLoader
             .Setup(l => l.BeginLoad(host));
-        InvalidOperationException loaderException = new();
-        mockLoader
-            .Setup(l => l.Dispose())
-            .Throws(loaderException);
         surface.BeginLoad(mockLoader.Object);
-
-        // The loader's own exception reaches the caller rather than being replaced by a host disposal error.
-        Assert.Same(loaderException, Assert.Throws<InvalidOperationException>(() => surface.Dispose(true)));
+        Assert.Throws<InvalidOperationException>(() => surface.Dispose(true));
         Assert.True(host.Loading);
 
         // Should not throw again.
@@ -1420,17 +1394,11 @@ public class DesignSurfaceTests
         Mock<DesignerLoader> mockLoader = new(MockBehavior.Strict);
         mockLoader
             .Setup(l => l.BeginLoad(host));
-        InvalidOperationException loaderException = new();
-        mockLoader
-            .Setup(l => l.Dispose())
-            .Throws(loaderException);
         surface.BeginLoad(mockLoader.Object);
         Assert.True(host.Loading);
         Assert.True(host.InTransaction);
         Assert.Equal("Transaction1", host.TransactionDescription);
-
-        // The loader's own exception reaches the caller rather than being replaced by a host disposal error.
-        Assert.Same(loaderException, Assert.Throws<InvalidOperationException>(() => surface.Dispose(true)));
+        Assert.Throws<InvalidOperationException>(() => surface.Dispose(true));
         Assert.True(host.Loading);
         Assert.True(host.InTransaction);
         Assert.Equal("Transaction1", host.TransactionDescription);

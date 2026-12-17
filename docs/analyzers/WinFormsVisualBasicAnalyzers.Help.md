@@ -10,11 +10,8 @@ derived from `Control` and could potentially serialize design-time data by the d
 
 ### [WFO1000](https://aka.ms/winforms-warnings/wfo1000): Missing property serialization configuration.
 
-Properties of classes derived from `Control` should declare serialization intent with
-`System.ComponentModel.DefaultValueAttribute`, `System.ComponentModel.DesignerSerializationVisibilityAttribute`
-(`Hidden`, `Visible`, or `Content`), or a parameterless, non-generic Boolean
-`ShouldSerialize<PropertyName>` method. A `Reset<PropertyName>` method alone does not configure serialization.
-Convention methods may be non-public; inherited private methods are not recognized.
+Properties of classes derived from `Control` should have `DesignerSerializationVisibilityAttribute` 
+set to `DesignerSerializationVisibility.Content` or `DesignerSerializationVisibility.Visible`.
 
 | Item      | Value            |
 |-----------|------------------|
@@ -28,7 +25,7 @@ Convention methods may be non-public; inherited private methods are not recogniz
 
 ## `AvoidPassingFuncReturningTaskWithoutCancellationToken`
 
-`AvoidPassingFuncReturningTaskWithoutCancellationToken` checks callbacks passed to `Control.InvokeAsync`, including inherited calls with explicit generic type arguments. Passing a cancellation token as the second argument does not make a parameterless task-returning callback cancellation-aware.
+`AvoidPassingFuncReturningTaskWithoutCancellationToken` checks parameters passed to `Control.InvokeAsync`. It suggests to use a cancellation token when passing a task to these methods.
 
 ### [WFO2001](https://aka.ms/winforms-warnings/wfo2001): Task is being passed to InvokeAsync without a cancellation token.
 

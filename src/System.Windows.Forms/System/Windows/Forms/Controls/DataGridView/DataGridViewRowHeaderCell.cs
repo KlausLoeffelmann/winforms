@@ -107,18 +107,12 @@ public partial class DataGridViewRowHeaderCell : DataGridViewHeaderCell
 
         if (string.Equals(format, DataFormats.Html, StringComparison.OrdinalIgnoreCase))
         {
-            // In right-to-left grids the row header is the last cell of its row, so it only opens the row
-            // (and table) when it is also the first cell.
-            if (firstCell)
+            if (inFirstRow)
             {
-                if (inFirstRow)
-                {
-                    stringBuilder.Append("<TABLE>");
-                }
-
-                stringBuilder.Append("<TR>");
+                stringBuilder.Append("<TABLE>");
             }
 
+            stringBuilder.Append("<TR>");
             stringBuilder.Append("<TD ALIGN=\"center\">");
             if (val is not null)
             {

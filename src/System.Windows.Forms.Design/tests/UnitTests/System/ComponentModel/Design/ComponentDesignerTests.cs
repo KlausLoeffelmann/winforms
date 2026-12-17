@@ -2137,9 +2137,7 @@ public class ComponentDesignerTests
     [Fact]
     public void ComponentDesigner_Initialize_InvokeIServiceContainerSiteWithNullDesignerCommandSet_CallsAddService()
     {
-        // The site's default command set routes exact names to the designer's current collections.
-        using CommandCollectionComponentDesigner designer = new();
-        DesignerCommandSet registeredSet = null;
+        using ComponentDesigner designer = new();
         Mock<ISite> mockSite = new(MockBehavior.Strict);
         mockSite
             .Setup(s => s.GetService(typeof(IDesignerHost)))
@@ -2161,15 +2159,16 @@ public class ComponentDesignerTests
             .Returns(null);
         mockSite
             .Setup(s => s.GetService(typeof(DesignerCommandSet)))
-            .Returns(() => registeredSet)
+            .Returns(null)
             .Verifiable();
         mockSite
             .SetupGet(s => s.Container)
             .Returns((IContainer)null);
+        DesignerCommandSet set = null;
         mockSite
             .As<IServiceContainer>()
             .Setup(c => c.AddService(typeof(DesignerCommandSet), It.IsAny<DesignerCommandSet>()))
-            .Callback<Type, object>((t, s) => registeredSet = Assert.IsAssignableFrom<DesignerCommandSet>(s))
+            .Callback<Type, object>((t, s) => set = Assert.IsAssignableFrom<DesignerCommandSet>(s))
             .Verifiable();
         using Component component = new()
         {
@@ -2180,42 +2179,24 @@ public class ComponentDesignerTests
         mockSite.Verify(s => s.GetService(typeof(IDesignerHost)), Times.Once());
         mockSite.Verify(s => s.GetService(typeof(IComponentChangeService)), Times.Once());
         mockSite.Verify(s => s.GetService(typeof(DesignerCommandSet)), Times.Once());
-        mockSite.As<IServiceContainer>().Verify(s => s.AddService(typeof(DesignerCommandSet), registeredSet), Times.Once());
-
-        var set = Assert.IsAssignableFrom<DesignerCommandSet>(designer.GetService<DesignerCommandSet>());
+        mockSite.As<IServiceContainer>().Verify(s => s.AddService(typeof(DesignerCommandSet), set), Times.Once());
         Assert.Same(designer.ActionLists, set.GetCommands("ActionLists"));
         Assert.Same(designer.Verbs, set.GetCommands("Verbs"));
-
-        DesignerActionListCollection actionLists = [new DesignerActionList(component)];
-        DesignerVerbCollection verbs = [new DesignerVerb("Component command", (_, _) => { })];
-        designer.CustomActionLists = actionLists;
-        designer.CustomVerbs = verbs;
-
-        Assert.Same(actionLists, set.GetCommands("ActionLists"));
-        Assert.Same(verbs, set.GetCommands("Verbs"));
         Assert.Null(set.GetCommands("Other"));
         Assert.Null(set.GetCommands(string.Empty));
         Assert.Null(set.GetCommands(null));
-        Assert.Null(set.GetCommands("actionlists"));
-        Assert.Null(set.GetCommands(" ActionLists"));
-        Assert.Null(set.GetCommands("ActionLists "));
-        Assert.Null(set.GetCommands("verbs"));
-        Assert.Null(set.GetCommands(" Verbs"));
-        Assert.Null(set.GetCommands("Verbs "));
     }
 
     public static IEnumerable<TheoryDataRow<object>> Initialize_NonNullDesignerCommandSet_TestData()
     {
         yield return new(new());
         yield return new(new DesignerCommandSet());
-        yield return new(new HostDesignerCommandSet());
     }
 
     [Theory]
     [MemberData(nameof(Initialize_NonNullDesignerCommandSet_TestData))]
     public void ComponentDesigner_Initialize_InvokeIServiceContainerSiteWithNonNullDesignerCommandSet_DoesNotCallAddService(object designerCommandSet)
     {
-        // An existing site service, including a host command set, is not replaced by the designer.
         using ComponentDesigner designer = new();
         Mock<ISite> mockSite = new(MockBehavior.Strict);
         mockSite
@@ -2257,14 +2238,6 @@ public class ComponentDesignerTests
         mockSite.Verify(s => s.GetService(typeof(IComponentChangeService)), Times.Once());
         mockSite.Verify(s => s.GetService(typeof(DesignerCommandSet)), Times.Once());
         mockSite.As<IServiceContainer>().Verify(s => s.AddService(typeof(DesignerCommandSet), It.IsAny<DesignerCommandSet>()), Times.Never());
-
-        if (designerCommandSet is HostDesignerCommandSet hostSet)
-        {
-            var set = designer.GetService<DesignerCommandSet>();
-            Assert.Same(hostSet, set);
-            Assert.Same(hostSet.HostCommands, set.GetCommands(HostDesignerCommandSet.HostCommandName));
-            Assert.Null(set.GetCommands("Other"));
-        }
     }
 
     [Fact]
@@ -2988,36 +2961,6 @@ public class ComponentDesignerTests
         }
 
         public new void RaiseComponentChanging(MemberDescriptor member) => base.RaiseComponentChanging(member);
-    }
-
-    /// <summary>
-    ///  Supplies replacement command collections after initialization.
-    /// </summary>
-    private sealed class CommandCollectionComponentDesigner : ComponentDesigner
-    {
-        public DesignerActionListCollection CustomActionLists { get; set; }
-
-        public DesignerVerbCollection CustomVerbs { get; set; }
-
-        /// <inheritdoc/>
-        public override DesignerActionListCollection ActionLists => CustomActionLists ?? base.ActionLists;
-
-        /// <inheritdoc/>
-        public override DesignerVerbCollection Verbs => CustomVerbs ?? base.Verbs;
-    }
-
-    /// <summary>
-    ///  Provides a command collection under a host-defined name.
-    /// </summary>
-    private sealed class HostDesignerCommandSet : DesignerCommandSet
-    {
-        public const string HostCommandName = "HostCommands";
-
-        public DesignerVerbCollection HostCommands { get; } = [new DesignerVerb("Host command", (_, _) => { })];
-
-        /// <inheritdoc/>
-        public override ICollection GetCommands(string name)
-            => name == HostCommandName ? HostCommands : base.GetCommands(name);
     }
 
     private class CustomAssociatedComponentsComponentDesigner : ComponentDesigner

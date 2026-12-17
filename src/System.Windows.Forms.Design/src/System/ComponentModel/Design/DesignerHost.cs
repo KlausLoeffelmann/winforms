@@ -439,47 +439,39 @@ internal sealed partial class DesignerHost : Container, IDesignerLoaderHost2, ID
                 _loader.Dispose();
                 Unload();
             }
-        }
-        finally
-        {
-            // Unregister the host even if the loader failed to dispose. Otherwise the surface's service container
-            // would try to dispose the host, which throws, hiding the loader's exception and leaving the remaining
-            // services undisposed.
-            try
-            {
-                if (_surface is not null)
-                {
-                    _designerEventService?.ActiveDesignerChanged -= OnActiveDesignerChanged;
 
-                    if (this.TryGetService(out DesignSurfaceServiceContainer? dsc))
+            if (_surface is not null)
+            {
+                _designerEventService?.ActiveDesignerChanged -= OnActiveDesignerChanged;
+
+                if (this.TryGetService(out DesignSurfaceServiceContainer? dsc))
+                {
+                    foreach (Type t in s_defaultServices)
+                    {
+                        dsc.RemoveFixedService(t);
+                    }
+                }
+                else
+                {
+                    if (this.TryGetService(out IServiceContainer? sc))
                     {
                         foreach (Type t in s_defaultServices)
                         {
-                            dsc.RemoveFixedService(t);
+                            sc.RemoveService(t);
                         }
                     }
                     else
                     {
-                        if (this.TryGetService(out IServiceContainer? sc))
-                        {
-                            foreach (Type t in s_defaultServices)
-                            {
-                                sc.RemoveService(t);
-                            }
-                        }
-                        else
-                        {
-                            Debug.Fail("DesignerHost: Ctor needs a service provider that provides IServiceContainer");
-                        }
+                        Debug.Fail("DesignerHost: Ctor needs a service provider that provides IServiceContainer");
                     }
                 }
             }
-            finally
-            {
-                _loader = null;
-                _surface = null;
-                _events.Dispose();
-            }
+        }
+        finally
+        {
+            _loader = null;
+            _surface = null;
+            _events.Dispose();
         }
 
         base.Dispose(true);

@@ -10,11 +10,11 @@ namespace System.Windows.Forms.Design.Tests;
 
 internal static class InheritedPropertyDescriptorTestExtensions
 {
-    public static InheritedPropertyDescriptor GetInheritedPropertyDescriptor(this IComponent component, string property)
+    public static InheritedPropertyDescriptor GetInheritedPropertyDescriptor(this Control control, string property)
     {
-        PropertyDescriptorCollection properties = TypeDescriptor.GetProperties(component);
+        PropertyDescriptorCollection properties = TypeDescriptor.GetProperties(control);
         PropertyDescriptor propertyDescriptor = properties.Find(property, false);
-        InheritedPropertyDescriptor inheritedPropertyDescriptor = new(propertyDescriptor, component);
+        InheritedPropertyDescriptor inheritedPropertyDescriptor = new(propertyDescriptor, control);
         return inheritedPropertyDescriptor;
     }
 }

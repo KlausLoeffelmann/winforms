@@ -139,11 +139,10 @@ internal sealed class ToolStripPanelSelectionBehavior : Behavior
         List<IComponent>? temp = copy ? [] : null;
         ISelectionService selectionService = _serviceProvider.GetRequiredService<ISelectionService>();
         IComponentChangeService changeService = _serviceProvider.GetRequiredService<IComponentChangeService>();
-        List<IComponent> movedControls = [];
 
         for (int i = 0; i < controls.Count; i++)
         {
-            if (controls[i] is not ToolStrip control)
+            if (controls[0] is not ToolStrip control)
             {
                 continue;
             }
@@ -182,12 +181,9 @@ internal sealed class ToolStripPanelSelectionBehavior : Behavior
 
             changeService.OnComponentChanged(newParent, controlsProp, oldValue: null, newValue: null);
 
-            movedControls.Add(control);
-        }
-
-        if (movedControls.Count > 0)
-        {
-            selectionService.SetSelectedComponents(movedControls, SelectionTypes.Replace);
+            selectionService.SetSelectedComponents(
+                (Collections.ICollection)control,
+                i == 0 ? SelectionTypes.Primary | SelectionTypes.Replace : SelectionTypes.Add);
         }
 
         transaction.Commit();

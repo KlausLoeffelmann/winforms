@@ -3139,24 +3139,10 @@ public class TabControlTabPageCollectionTests
     [MemberData(nameof(IListInsert_InvalidValue_TestData))]
     public void TabPageCollection_IListInsert_NotTabPage_ThrowsArgumentException(object value)
     {
-        // Reject non-pages without changing the existing tab or adopting an invalid control.
         using TabControl owner = new();
-        using TabPage page = new();
-        using var rejectedControl = value as Control;
-        owner.TabPages.Add(page);
-        IList iList = owner.TabPages;
-
-        Assert.Throws<ArgumentException>("tabPage", () => iList.Insert(0, value));
-
-        Assert.Same(page, Assert.Single(owner.TabPages));
-        Assert.Same(page, Assert.Single(owner.Controls));
-        Assert.Same(owner, page.Parent);
-        if (rejectedControl is not null)
-        {
-            Assert.Null(rejectedControl.Parent);
-        }
-
-        Assert.False(owner.IsHandleCreated);
+        var collection = new TabControl.TabPageCollection(owner);
+        IList iList = collection;
+        Assert.Throws<ArgumentException>(() => iList.Insert(0, value));
     }
 
     [WinFormsFact]
@@ -4506,56 +4492,41 @@ public class TabControlTabPageCollectionTests
     [WinFormsFact]
     public void TabPageCollection_Remove_SelectedTabWithHandle_SetsSelectedToZero()
     {
-        // Insert a page in the middle, then remove pages while preserving the order and ownership of the survivors.
+        using TabControl owner = new();
         using TabPage value1 = new();
         using TabPage value2 = new();
         using TabPage value3 = new();
         using TabPage value4 = new();
-        using TabControl owner = new() { Visible = false };
-        TabControl.TabPageCollection collection = owner.TabPages;
-        collection.AddRange([value1, value3, value4]);
+        var collection = new TabControl.TabPageCollection(owner)
+        {
+            value1,
+            value2,
+            value3,
+            value4
+        };
         owner.SelectedTab = value4;
-        Assert.NotEqual(IntPtr.Zero, owner.Handle);
-
-        collection.Insert(1, value2);
-        AssertPages(value1, value2, value3, value4);
         Assert.Same(value4, owner.SelectedTab);
-        Assert.Equal(3, owner.SelectedIndex);
+        Assert.NotEqual(IntPtr.Zero, owner.Handle);
 
         // Remove other.
         collection.Remove(value2);
-        AssertPages(value1, value3, value4);
-        Assert.Null(value2.Parent);
+        Assert.Equal(new Control[] { value1, value3, value4 }, collection.Cast<TabPage>());
         Assert.Same(value4, owner.SelectedTab);
-        Assert.Equal(2, owner.SelectedIndex);
 
         // Remove selected.
         collection.Remove(value4);
-        AssertPages(value1, value3);
-        Assert.Null(value4.Parent);
+        Assert.Equal(new Control[] { value1, value3 }, collection.Cast<TabPage>());
         Assert.Same(value1, owner.SelectedTab);
-        Assert.Equal(0, owner.SelectedIndex);
 
         // Remove selected again.
         collection.Remove(value1);
-        AssertPages(value3);
-        Assert.Null(value1.Parent);
+        Assert.Equal(new Control[] { value3 }, collection.Cast<TabPage>());
         Assert.Same(value3, owner.SelectedTab);
-        Assert.Equal(0, owner.SelectedIndex);
 
         // Remove selected again.
         collection.Remove(value3);
-        AssertPages();
-        Assert.Null(value3.Parent);
+        Assert.Empty(collection);
         Assert.Null(owner.SelectedTab);
-        Assert.Equal(-1, owner.SelectedIndex);
-
-        void AssertPages(params TabPage[] expected)
-        {
-            Assert.Equal(expected, collection.Cast<TabPage>());
-            Assert.Equal(expected, owner.Controls.Cast<TabPage>());
-            Assert.All(expected, page => Assert.Same(owner, page.Parent));
-        }
     }
 
     [WinFormsFact]

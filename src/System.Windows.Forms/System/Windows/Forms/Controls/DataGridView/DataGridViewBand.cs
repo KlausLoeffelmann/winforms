@@ -239,11 +239,7 @@ public class DataGridViewBand : DataGridViewElement, ICloneable, IDisposable
 
                 // Set the headerCell in the property store before setting the SortOrder.
                 Properties.AddValue(s_propHeaderCell, headerCell);
-
-                // A NotSortable column can be sorted programmatically, but its header cell cannot show a sort glyph.
-                if (DataGridView is not null
-                    && DataGridView.SortedColumn == dataGridViewColumn
-                    && dataGridViewColumn is not { SortMode: DataGridViewColumnSortMode.NotSortable })
+                if (DataGridView is not null && DataGridView.SortedColumn == dataGridViewColumn)
                 {
                     DataGridViewColumnHeaderCell? dataGridViewColumnHeaderCell = headerCell as DataGridViewColumnHeaderCell;
                     Debug.Assert(dataGridViewColumnHeaderCell is not null);

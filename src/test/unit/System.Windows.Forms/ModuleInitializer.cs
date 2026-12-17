@@ -9,8 +9,6 @@ namespace System.Windows.Forms.Tests;
 
 public class ModuleInitializer
 {
-    internal const string DisableVisualStylesEnvironmentVariable = "WINFORMS_TEST_DISABLE_VISUAL_STYLES";
-
     [ModuleInitializer]
     public static void InitializeModule()
     {
@@ -19,9 +17,6 @@ public class ModuleInitializer
         // handling of a Windows message.
         AppContext.SetSwitch("System.Windows.Forms.DoNotCatchUnhandledExceptions", isEnabled: true);
 
-        if (Environment.GetEnvironmentVariable(DisableVisualStylesEnvironmentVariable) != "1")
-        {
-            Application.EnableVisualStyles();
-        }
+        Application.EnableVisualStyles();
     }
 }

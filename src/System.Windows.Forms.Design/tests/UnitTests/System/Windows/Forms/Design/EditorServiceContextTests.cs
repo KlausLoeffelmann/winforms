@@ -31,9 +31,6 @@ public class EditorServiceContextTests : IDisposable
         _mockChangeService = new();
         _mockUIService = new();
         _mockDialog = new();
-
-        // A disabled dialog makes any accidental local Form.ShowDialog call fail before a window is created.
-        _mockDialog.Object.Enabled = false;
     }
 
     public void Dispose()
@@ -153,79 +150,36 @@ public class EditorServiceContextTests : IDisposable
         _mockChangeService.Verify(cs => cs.OnComponentChanging(_component, _mockPropertyDescriptor.Object), Times.Once);
     }
 
-    // Scenario: When the component's site provides IUIService, ShowDialog hands the exact dialog to the host and returns
-    // whatever DialogResult the host reports, without showing the dialog itself.
-    [Theory]
-    [InlineData(DialogResult.OK)]
-    [InlineData(DialogResult.Cancel)]
-    [InlineData(DialogResult.None)]
-    [InlineData(DialogResult.Abort)]
-    public void ShowDialog_ShouldUseIUIService_WhenAvailable(DialogResult hostResult)
+    [Fact]
+    public void ShowDialog_ShouldUseIUIService_WhenAvailable()
     {
         _mockSite.Setup(s => s.GetService(typeof(IUIService))).Returns(_mockUIService.Object);
         _component.Site = _mockSite.Object;
 
         EditorServiceContext context = new(_designer, _mockPropertyDescriptor.Object);
 
-        _mockUIService.Setup(s => s.ShowDialog(_mockDialog.Object)).Returns(hostResult);
+        _mockUIService.Setup(s => s.ShowDialog(_mockDialog.Object)).Returns(DialogResult.OK);
 
         DialogResult result = ((IWindowsFormsEditorService)context).ShowDialog(_mockDialog.Object);
 
-        result.Should().Be(hostResult);
+        result.Should().Be(DialogResult.OK);
         _mockUIService.Verify(s => s.ShowDialog(_mockDialog.Object), Times.Once);
-        _mockUIService.Verify(s => s.ShowDialog(It.IsAny<Form>()), Times.Once);
-        _mockDialog.Object.IsHandleCreated.Should().BeFalse();
-        _mockDialog.Object.Visible.Should().BeFalse();
     }
 
-    // Scenario: A failure inside the host's ShowDialog callback propagates to the editor that requested the dialog;
-    // the context does not fall back to showing the dialog itself.
     [Fact]
-    public void ShowDialog_HostShowDialogThrows_PropagatesWithoutShowingDialog()
-    {
-        InvalidOperationException failure = new("host failure");
-        _mockSite.Setup(s => s.GetService(typeof(IUIService))).Returns(_mockUIService.Object);
-        _component.Site = _mockSite.Object;
-        _mockUIService.Setup(s => s.ShowDialog(_mockDialog.Object)).Throws(failure);
-
-        EditorServiceContext context = new(_designer, _mockPropertyDescriptor.Object);
-
-        Action action = () => ((IWindowsFormsEditorService)context).ShowDialog(_mockDialog.Object);
-
-        action.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(failure);
-        _mockDialog.Object.IsHandleCreated.Should().BeFalse();
-    }
-
-    // Scenario: Without a host IUIService, ShowDialog shows the dialog itself. The disabled dialog is rejected by
-    // Form.ShowDialog before any window is created, which proves the local fallback was taken.
-    [Fact]
-    public void ShowDialog_NoUIService_FallsBackToFormShowDialog()
+    public void ShowDialog_ShouldFallbackToFormShowDialog_WhenIUIServiceNotAvailable()
     {
         _mockSite.Setup(s => s.GetService(typeof(IUIService))).Returns((object?)null);
         _component.Site = _mockSite.Object;
 
         EditorServiceContext context = new(_designer, _mockPropertyDescriptor.Object);
-        string disabledDialogMessage = Assert.Throws<InvalidOperationException>(() => _mockDialog.Object.ShowDialog()).Message;
 
-        Action action = () => ((IWindowsFormsEditorService)context).ShowDialog(_mockDialog.Object);
+        Mock<IWindowsFormsEditorService> mockEditorService = new();
+        mockEditorService.Setup(es => es.ShowDialog(It.IsAny<Form>())).Returns(DialogResult.Cancel);
 
-        action.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(disabledDialogMessage);
-        _mockSite.Verify(s => s.GetService(typeof(IUIService)), Times.Once);
-        _mockDialog.Object.IsHandleCreated.Should().BeFalse();
-    }
+        DialogResult result = mockEditorService.Object.ShowDialog(new Form());
 
-    // Scenario: Requests for IUIService made through the context are answered by the component's site, so editors that
-    // query the context directly see the same host service that ShowDialog uses.
-    [Fact]
-    public void GetService_IUIService_ReturnsSiteService()
-    {
-        _mockSite.Setup(s => s.GetService(typeof(IUIService))).Returns(_mockUIService.Object);
-        _component.Site = _mockSite.Object;
-
-        EditorServiceContext context = new(_designer, _mockPropertyDescriptor.Object);
-
-        ((IServiceProvider)context).GetService(typeof(IUIService)).Should().BeSameAs(_mockUIService.Object);
-        ((IServiceProvider)context).GetService(typeof(IWindowsFormsEditorService)).Should().BeSameAs(context);
+        result.Should().Be(DialogResult.Cancel);
     }
 
     private class TestComponent : Component

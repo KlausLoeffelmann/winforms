@@ -25,7 +25,7 @@
 
 namespace System.Drawing.Drawing2D.Tests;
 
-public partial class GraphicsPathIteratorTests
+public class GraphicsPathIteratorTests
 {
     private readonly PointF[] _twoPoints = [new(1, 2), new(20, 30)];
 

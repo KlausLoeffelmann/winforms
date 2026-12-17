@@ -36,21 +36,23 @@ public sealed class EventHandlerService : IEventHandlerService
     public Control? FocusWindow { get; }
 
     /// <summary>
-    ///  Gets the most recently pushed handler compatible with the specified type without removing it.
+    ///  Gets the currently active event handler of the specified type.
     /// </summary>
     public object? GetHandler(Type handlerType)
     {
         ArgumentNullException.ThrowIfNull(handlerType);
+
+        if (_lastHandlerType is null)
+        {
+            return null;
+        }
 
         if (handlerType == _lastHandlerType)
         {
             return _lastHandler;
         }
 
-        if (_handlers.Count == 0)
-        {
-            return null;
-        }
+        Debug.Assert(_handlers.Count > 0, "Should have handlers to look through.");
 
         object? handler = _handlers.FirstOrDefault(handlerType.IsInstanceOfType);
 
